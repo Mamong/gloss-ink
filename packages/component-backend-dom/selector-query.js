@@ -379,10 +379,11 @@ function createSelectorQueryTools() {
         if(reserve===undefined)reserve=false;
         if(typeof reserve!=='boolean')invalid('draw.reserve 需要布尔值');
         if(callback!==undefined&&typeof callback!=='function')invalid('draw 回调必须为函数');
+        // Seal the submission before awaiting an earlier draw, fonts, or images.
+        const batch=wireActions(actions);actions=[];
         const work=drawing.then(async()=>{
-          const batch=actions;actions=[];
           try{
-            if(options.remote){const ready=requestFont();if(ready)await ready;await options.remote({canvasId:options.canvasId,actions:wireActions(batch),reserve});}
+            if(options.remote){const ready=requestFont();if(ready)await ready;await options.remote({canvasId:options.canvasId,actions:batch,reserve});}
             else{
               const element=canvas(),ctx=context2d(element);
               const surface=canvasSurface(element,options.measureView||element.ownerDocument?.defaultView||globalThis);
