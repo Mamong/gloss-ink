@@ -43,6 +43,19 @@ for(const [name,load]of [['CommonJS',()=>runtime],['embedded browser expression'
  });
 }
 
+test('detached can synchronously update logic data without work after the view is destroyed',async()=>{
+ const engine=runtime.createComponentEngine(),calls=[];
+ const controller=engine.create({data:{value:1},observers:{value(){calls.push('observer');}},lifetimes:{detached(){
+  this.setData({value:2},()=>calls.push('callback'));
+  assert.equal(this.data.value,2);
+ }}},'counter',{attached:()=>true},{},{},()=>{},()=>calls.push('notify'));
+ controller.setView({render(){calls.push('render');},markChanges(){calls.push('change');},destroy(){calls.push('destroy');}});
+ controller.attach();calls.length=0;
+ controller.destroy();await Promise.resolve();
+ assert.deepEqual(calls,['destroy']);
+ assert.throws(()=>controller.instance.setData({value:3}),{code:'PAGE_UNLOADED'});
+});
+
 test('business return values keep their identity, including promises and thenable objects',()=>{
  const engine=runtime.createComponentEngine();
  const promise=Promise.resolve(1),thenable={then(){}};

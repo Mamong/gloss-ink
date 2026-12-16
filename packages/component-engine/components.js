@@ -30,7 +30,7 @@ function createComponentEngine({execution: timers = {run: (_owner, callback) => 
       if(spec.optionalTypes!==undefined&&(!Array.isArray(spec.optionalTypes)||spec.optionalTypes.length>8||spec.optionalTypes.some(type=>![String,Number,Boolean,Object,Array,null].includes(type))))throw error('optionalTypes需要受支持的类型数组');
       specifications[name] = spec; defaults[name] = spec.value === undefined ? primitive(spec.type) : clone(spec.value);
     }
-    let disposed = false, attached = false, scheduled = false, callbacks = [], depth = 0, view;
+    let disposed = false, detaching = false, attached = false, scheduled = false, callbacks = [], depth = 0, view;
     const instance = {data: {...clone(definition.data || {}), ...clone(defaults)}, properties: clone(defaults), id: attrs.id || '', dataset: clone(metadata || {}), is: source};
     if(connection.query)instance.createSelectorQuery=()=>connection.query();
     const pattern=definition.options?.pureDataPattern,purePattern=pattern?new RegExp(pattern.source,pattern.flags.replace(/[gy]/g,'')):null;
@@ -69,11 +69,12 @@ function createComponentEngine({execution: timers = {run: (_owner, callback) => 
     instance.selectComponent = selector => disposed ? null : view?.select(selector, false) ?? null;
     instance.selectAllComponents = selector => disposed ? [] : view?.select(selector, true) || [];
     instance.setData = function (changes, callback) {
-      if (disposed) throw error('组件已销毁', 'PAGE_UNLOADED');
+      if (disposed && !detaching) throw error('组件已销毁', 'PAGE_UNLOADED');
       if (callback !== undefined && typeof callback !== 'function') throw error('setData callback 必须为函数');
       const values=clone(changes),visibleChanges=Object.fromEntries(Object.entries(values).filter(([key])=>!pure(pathParts(key)[0]))),next=patch(renderData,visibleChanges),previous=clone(instance.properties);patch({},Object.fromEntries(Object.entries(values).filter(([key])=>pure(pathParts(key)[0]))));
       for(const [key,value]of Object.entries(values)){const parts=pathParts(key);let target=instance.data;for(let index=0;index<parts.length-1;index++){const name=parts[index];if(!target[name]||typeof target[name]!=='object')target[name]=/^\d+$/.test(parts[index+1])?[]:{};target=target[name];}target[parts.at(-1)]=value;}
       renderData=next;for(const name of Object.keys(schema))instance.properties[name]=clone(instance.data[name]);
+      if (detaching) return;
       notify(); view?.markChanges(visibleChanges); schedule(callback); observers(Object.keys(changes), previous);
     };
     instance.triggerEvent = function (name, detail = {}, settings = {}) {
@@ -112,7 +113,16 @@ function createComponentEngine({execution: timers = {run: (_owner, callback) => 
     count++;
     return {instance, properties, relations,exported(){if(!behavior.componentExport||!definition.export)return instance;const value=timers.run(instance,()=>definition.export.call(instance));if(value?.then)throw error('组件export必须同步返回');return value===undefined?instance:value;},move(){if(attached&&!disposed)lifecycle('moved');}, options:{virtualHost:definition.options?.virtualHost===true,styleIsolation:definition.options?.styleIsolation||(definition.options?.addGlobalClass?'apply-shared':'isolated')}, formField: behavior.formField, externalClasses: definition.externalClasses || [], snapshot() { return clone(renderData); }, restore(value) { const data = clone(value); if (!data || typeof data !== 'object' || Array.isArray(data)) throw error('组件快照无效'); const privateData={};for(const [key,value]of Object.entries(instance.data)){if(pure(key)){privateData[key]=value;continue;}try{clone(value);}catch(_){privateData[key]=value;}}renderData=clone(data);instance.data={...data,...privateData};for (const name of Object.keys(schema)) { if (Object.hasOwn(data, name)) instance.properties[name] = clone(data[name]); else instance.data[name] = clone(instance.properties[name]); } view.render(); }, setView(value) { view = createViewConnection(value); }, attach() { if (attached || disposed || !connection.attached()) return; attached = true; lifecycle('attached');connection.linked?.();const receipt=view.render();const ready=()=>{if(!disposed)lifecycle('ready');};if(receipt&&!receipt.settled)receipt.done.then(ready,error=>{if(!disposed)throw error;});else ready(); return receipt; },
       pageLifetime(name, value) { if (disposed) return; const callback = definition.pageLifetimes?.[name]; if (callback) timers.run(instance, () => callback.call(instance, value)); view?.pageLifetime(name, value); },
-      destroy() { if (disposed) return; disposed = true; count--; callbacks = []; timers.dispose(instance); view?.destroy(); if (attached) lifecycle('detached'); }};
+      destroy() {
+        if (disposed) return;
+        disposed = true; count--; callbacks = [];
+        timers.dispose(instance);
+        view?.destroy();
+        if (!attached) return;
+        // Detached hooks can synchronously clean up data. No observer, render, or callback survives the view.
+        detaching = true;
+        try { lifecycle('detached'); } finally { detaching = false; }
+      }};
   }
   return {create, Behavior: behaviorEngine.define};
 }
