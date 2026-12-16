@@ -39,6 +39,8 @@ WXML/WXSS 编译器、基础组件库和 DOM backend 已分别独立为相邻模
 
 controller 通过 `setView(view)` 接收渲染连接。`render()` 返回既有的 `{settled, done}` receipt，`settled: false` 时 `done` 必须是 Promise。ready / setData 回调等待相应提交，销毁抑制迟到回调。receipt 表示后端提交完成，不表示像素已上屏。Worker 的 generation、RPC 和 ViewProtocol 仍由外部适配层管理。
 
+controller 的 `snapshot()` 返回完整渲染数据；`recoveryState()` 仅保存本地 data 和偏离父级绑定的 properties。registry 的恢复快照使用后者，恢复时先从父级重建绑定，再叠加本地状态；视图数据端口继续返回完整数据。pureDataPattern 字段及非 JSON 私有运行数据不进入快照，恢复时保留新实例的私有字段。
+
 ## 实例端口与平台服务
 
 registry 的必填 `port` 是小型 codec 契约：`snapshot(value)`、`inputResult(value)`、`limits.nodes`。snapshot 必须执行可信 JSON 校验及拷贝；Now 适配层复用已有 ViewProtocol codec，核心不导入它。跨环境时显式传递错误字段，不依赖 Error 子类的原型传输。

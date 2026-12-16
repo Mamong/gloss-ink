@@ -1,4 +1,4 @@
-// Generated from component-engine/index.d.ts; SHA-256 3db28e8aa699167913a16162478a487f852003dce116d3d59b7cc70317b1ee17
+// Generated from component-engine/index.d.ts; SHA-256 7537bf8b89f1099328186fdec203839a208ec8306725faa3f224f662cbb78062
 // Regenerate with npm run types:component-ports
 export type JsonValue = null | boolean | number | string | JsonValue[] | {[key: string]: JsonValue};
 export type Data = Record<string, JsonValue>;
@@ -54,6 +54,8 @@ export interface ComponentController {
   setView(view: ComponentView): void;
   properties(attrs: Dictionary, dataset: Data, forced?: string[]): void;
   snapshot(): Data;
+  /** Recovery data excluding unchanged parent bindings. */
+  recoveryState(): Data;
   restore(data: Data): void;
   attach(): RenderReceipt | void;
   move(): void;

@@ -123,7 +123,7 @@ function createInstanceRegistry(options) {
     });
   }
   function lifetime(owner,name,value){if(!['show','hide','resize'].includes(name))fail('INVALID_ARGUMENT','页面生命周期无效');for(const id of [...owner.children]){const child=records.get(id);if(child&&!child.closing)child.controller.pageLifetime(name,value);}}
-  function snapshot(id){const owner=record(id);return copy([...owner.children].map(id=>{const child=record(id);return {id:child.source,key:child.key,data:child.controller.snapshot(),children:snapshot(id)};}));}
+  function snapshot(id){const owner=record(id);return copy([...owner.children].map(id=>{const child=record(id);return {id:child.source,key:child.key,data:child.controller.recoveryState(),children:snapshot(id)};}));}
   function restore(id,saved){
     const owner=record(id),values=copy(saved);if(!Array.isArray(values)||values.length>1000)fail('INVALID_ARGUMENT','组件快照无效');
     for(const id of [...owner.children]){const child=record(id),value=values.find(item=>item&&item.id===child.source&&item.key===child.key);if(value){child.controller.restore(value.data);restore(id,value.children||[]);}}

@@ -52,6 +52,8 @@ export interface ComponentController {
   setView(view: ComponentView): void;
   properties(attrs: Dictionary, dataset: Data, forced?: string[]): void;
   snapshot(): Data;
+  /** Recovery data excluding unchanged parent bindings. */
+  recoveryState(): Data;
   restore(data: Data): void;
   attach(): RenderReceipt | void;
   move(): void;
