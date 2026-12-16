@@ -79,7 +79,8 @@ function createDomBackend(environment) {
 
   const queryTools=config.selectorQuery();
   const components = new Map(), pendingRoots = new Set(), viewElements = new Map();
-  let renderRoots = new Set(), renderedData = {}, childCommits = [];
+  let renderRoots = new Set(), renderedData = {}, childCommits = [], incompleteTree = [];
+  let desiredVisibility=!!placement?.visible;
   let externalClasses = {}, inheritedRules = {},projectedNodes=[],slotNodes=new Map();
   const request=(method,value)=>instances.request({version:1,ownerId:instanceId,method,...(value===undefined?{}:{value})});
   let treeRevision=0,pendingRelationMoves=[],confirmedTree=null;
@@ -172,9 +173,18 @@ function createDomBackend(environment) {
     const spacer=(part,height)=>({tag:'view',origin:node.origin,identity:path+'/virtual-'+part,attrs:{style:'height:'+height+'px;flex-shrink:0;pointer-events:none','aria-hidden':'true','data-now-virtual-spacer':part},dataset:{nowVirtualSpacer:part},events:[],children:[],forced:[],virtualSpacer:true});
     return {range,before:[spacer('top',range.top)],after:[spacer('bottom',range.bottom)],metadata:{virtualList:path}};
   }});
-  const port = viewProtocol.connect({id:'v'+(++nextView),route,kind:placement?'component':'page',...(placement?.parentId?{parentId:placement.parentId}:{}),data:request('data'),visible:!!placement?.visible,
+  const port = viewProtocol.connect({id:'v'+(++nextView),route,kind:placement?'component':'page',...(placement?.parentId?{parentId:placement.parentId}:{}),data:request('data'),visible:desiredVisibility,
     setTimeout:root.setTimeout.bind(root),clearTimeout:root.clearTimeout.bind(root),
-    render(value,forced,settings){renderedData=value;renderRoots=new Set(forced);return drive((function*(){if(settings.reset){for(const node of previous){yield* drop(node);node.element.remove();}previous=[];components.clear();}return yield* renderDOM();})());},
+    render(value,forced,settings){
+      renderedData=value;renderRoots=new Set(forced);
+      return drive((function*(){
+        if(settings.reset){
+          yield* dropRenderTrees(true);
+          pendingRelationMoves=[];
+        }
+        return yield* renderDOM();
+      })());
+    },
     result(nodeId,value){const element=viewElements.get(nodeId);if(element?.isConnected)textInputs.result(element,value);},
     invoke:(binding,event)=>request('event',{binding,event}),
     onError(error){throw error;}
@@ -231,7 +241,7 @@ function createDomBackend(environment) {
         else{css=document.createElement('style');externalStyle=document.createElement('style');css.nonce=document.querySelector?.('style[nonce]')?.nonce||document.querySelector?.('script[nonce]')?.nonce||'';externalStyle.nonce=css.nonce;css.textContent=config.componentStyles[id];shadow.append(css,externalStyle);}
         if(!isVirtual){container.className='weapp-component-root';shadow.append(container);}
         const parking=isVirtual?componentTools.range():element;if(isVirtual)parking.projection=true;
-        record={id,instanceId:descriptor.id,identity:next.identity,externalClasses:descriptor.externalClasses,element,virtual:isVirtual,parking,styles:[sharedStyle,css,externalStyle].filter(Boolean),view:createView(descriptor.id,id,{mount:container,pageMount:placement?.pageMount||mount,generics:descriptor.generics,virtual:isVirtual,styleRoot:shadow,externalStyle,sharedStyle,pageRoute,parking,eventParent:()=>elements.get(element),parentId:port.logic.id,visible:port.receiver.isVisible(),lazyState})};
+        record={id,instanceId:descriptor.id,identity:next.identity,externalClasses:descriptor.externalClasses,element,virtual:isVirtual,parking,styles:[sharedStyle,css,externalStyle].filter(Boolean),view:createView(descriptor.id,id,{mount:container,pageMount:placement?.pageMount||mount,generics:descriptor.generics,virtual:isVirtual,styleRoot:shadow,externalStyle,sharedStyle,pageRoute,parking,eventParent:()=>elements.get(element),parentId:port.logic.id,visible:desiredVisibility,lazyState})};
         components.set(element,record);visual.changed(instanceId);
       } else {
         if(!environment.remote&&metrics?.localRenderExperiment===true){
@@ -277,13 +287,31 @@ function createDomBackend(environment) {
     if(next.virtualList)virtualLists.attach(next.virtualList,nativeControls?.children?.(element)||element,next.children.filter(child=>!child.virtualSpacer).map(child=>child.element));
     keyboardAccessories?.patch(element,next);editorControls?.patch(element,next);editorControls?.identify(element,next.viewNodeId);nativeControls?.patch(element,next,old);interactiveControls?.patch(element,next,old);layerControls?.patch(element,next,old);pickerControls?.patch(element,next);if(next.tag==='scroll-view'&&element.weappScrollContext){root.__nowScrollContexts??=new Map();root.__nowScrollContexts.set(next.viewNodeId,element.weappScrollContext);}
   }
-  function* drop(node) {
+  function* dropRenderTrees(remove) {
+    const dropped=new Set();
+    // A failed patch may already have created nodes absent from the last complete tree.
+    for(const node of [...incompleteTree,...previous]){
+      yield* drop(node,dropped);
+      if(remove)node.element?.remove();
+    }
+    incompleteTree=[];
+    previous=[];
+  }
+  function* drop(node,dropped) {
+    if(dropped){
+      if(!node.element)return;
+      if(dropped.has(node.element)){
+        for(const child of node.children||[])yield* drop(child,dropped);
+        return;
+      }
+      dropped.add(node.element);
+    }
     if(node.virtualList)virtualLists?.remove(node.virtualList);
     if(node.element){builtins.remove(node.element,node);environment.canvasTransfer?.remove(node.element.weappCanvas||node.element);forgetImage(node.element);}
     videoControls?.remove(node.element);mapControls?.remove(node.element);const webViewRemoval=webViewControls?.remove(node.element);if(webViewRemoval?.then)yield webViewRemoval;cameraControls?.remove(node.element);a11y?.remove(node.element);keyboardAccessories?.remove(node.element);editorControls?.remove(node.element);textInputs.remove(node.element);interactions.remove(node.element);pickerControls?.remove(node.element);nativeControls?.remove(node.element);interactiveControls?.remove(node.element);layerControls?.remove(node.element);root.__nowScrollContexts?.delete(node.viewNodeId);port.receiver.remove(node.viewNodeId);viewElements.delete(node.viewNodeId);
     const ownedComponent=components.get(node.element);if(ownedComponent){const receipt=ownedComponent.view.project([]);if(receipt?.done)yield receipt.done;}
     if(node.tag==='slot'){slotNodes.delete(node.viewNodeId);for(const projected of node._assigned||[])releaseProjection(projected,node);}
-    for (const child of node.children || []) yield* drop(child);
+    for (const child of node.children || []) yield* drop(child,dropped);
     if (node.element?.style) visual.clearAnimation(instanceId,node.element);
     const record = components.get(node.element); if (record) { components.delete(node.element); yield request('component.destroy',{id:record.instanceId});for(const style of record.styles||[])style.remove();visual.changed(instanceId); }
   }
@@ -327,7 +355,13 @@ function createDomBackend(environment) {
     if (disposed) return;
     childCommits=[];template.wxs?.reset();
     const evaluated=evaluator.evaluate(renderedData,renderRoots),next=config.componentPlaceholders?placeholderNodes(evaluated.nodes):evaluated.nodes,templateCalls=evaluated.templateCalls;if(metrics){metrics.viewRenders=(metrics.viewRenders||0)+1;metrics.viewNodes=(metrics.viewNodes||0)+next.length;metrics.templateCalls=(metrics.templateCalls||0)+templateCalls;}
-    if(placement&&next.some(node=>['page-meta','navigation-bar'].includes(node.tag)))throw new ErrorType('页面配置节点只能用于页面根',{code:'INVALID_ARGUMENT'});pageMeta?.validate(next);yield* patchChildren(mount, previous, next); previous = next;const metaCommit=pageMeta?.update(next);if(metaCommit?.then)yield metaCommit;textInputs.flush(previous);keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();refreshControls();a11y?.flush();cameraControls?.flush();
+    if(placement&&next.some(node=>['page-meta','navigation-bar'].includes(node.tag)))throw new ErrorType('页面配置节点只能用于页面根',{code:'INVALID_ARGUMENT'});
+    pageMeta?.validate(next);
+    incompleteTree=next;
+    yield* patchChildren(mount,previous,next);
+    previous=next;
+    incompleteTree=[];
+    const metaCommit=pageMeta?.update(next);if(metaCommit?.then)yield metaCommit;textInputs.flush(previous);keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();refreshControls();a11y?.flush();cameraControls?.flush();
     yield* commitTree();
     for(const record of components.values()){
       const connected=record.element.isConnected;
@@ -344,7 +378,25 @@ function createDomBackend(environment) {
   function render(){
     if(disposed)return;
     const forced=[...pendingRoots];pendingRoots.clear();dirty=false;
-    const receipt=port.logic.update(request('data'),forced);trackCommit?.(receipt.done);if(receipt.error)throw receipt.error;injectAfterCommit(receipt);return receipt;
+    const data=request('data');
+    const commit=()=>port.logic.isBroken()?port.logic.reset(data):port.logic.update(data,forced);
+    let receipt=commit();
+    if(receipt.error?.code==='VIEW_REVISION')receipt=commit();
+    else if(!receipt.settled){
+      // An earlier render can fail while this revision is waiting in the receiver queue.
+      let attempt=receipt,settled=false,error;
+      const done=attempt.done.catch(cause=>{
+        if(disposed||cause.code!=='VIEW_REVISION')throw cause;
+        attempt=commit();
+        return attempt.done;
+      }).then(value=>{settled=true;return value;},cause=>{settled=true;error=cause;throw cause;});
+      done.catch(()=>{});
+      receipt={get revision(){return attempt.revision;},get settled(){return settled;},get error(){return error;},done};
+    }
+    trackCommit?.(receipt.done);
+    if(receipt.error)throw receipt.error;
+    injectAfterCommit(receipt);
+    return receipt;
   }
   function schedule(callback) {
     if(callback!==undefined&&(!Number.isSafeInteger(callback)||callback<1))throw new Error('视图回调令牌无效');
@@ -377,12 +429,20 @@ function createDomBackend(environment) {
   function project(nodes){const keep=new Set(nodes.map(node=>node.element));for(const record of slotNodes.values())for(const node of record.assigned)if(!keep.has(node.element))releaseProjection(node,record.node);projection.prepare(nodes);projectedNodes=nodes;slotNodes.clear();}
   function setExternal(classes, rules) { externalClasses = classes; inheritedRules = rules; const css = [...new Set(Object.values(rules).flat())].join('\n'); if (placement?.externalStyle && placement.externalStyle.textContent !== css) placement.externalStyle.textContent = componentTools?componentTools.css(css,instanceId,virtual):css; }
   function refreshControls(){interactions.flush();pickerControls?.flush();for(const record of components.values())record.view.refreshControls();}
-  function visibility(value){webViewControls?.visibility(value);videoControls?.visibility(value);cameraControls?.visibility(value);a11y?.visibility(value);if(!placement)backToTop?.visibility(value);environment.canvasTransfer?.visibility(instanceId,value);pageMeta?.visibility(value);keyboardAccessories?.visibility(value);editorControls?.visibility(value);textInputs.visibility(value);if(!value)interactions.cancelOwner(instanceId);pickerControls?.visibility(value);nativeControls?.visibility(value);interactiveControls?.visibility(value);layerControls?.visibility(value);const receipt=port.logic.visibility(value);keyboardAccessories?.flush();editorControls?.flush();if(receipt.error)throw receipt.error;for(const record of components.values())record.view.visibility(value);}
+  function visibility(value){
+    desiredVisibility=value;
+    webViewControls?.visibility(value);videoControls?.visibility(value);cameraControls?.visibility(value);a11y?.visibility(value);if(!placement)backToTop?.visibility(value);environment.canvasTransfer?.visibility(instanceId,value);pageMeta?.visibility(value);keyboardAccessories?.visibility(value);editorControls?.visibility(value);textInputs.visibility(value);if(!value)interactions.cancelOwner(instanceId);pickerControls?.visibility(value);nativeControls?.visibility(value);interactiveControls?.visibility(value);layerControls?.visibility(value);
+    const receipt=port.logic.visibility(value);
+    keyboardAccessories?.flush();editorControls?.flush();
+    // The full render carries this intent even when a broken receiver rejects the visibility delta.
+    if(receipt.error&&receipt.error.code!=='VIEW_REVISION')throw receipt.error;
+    for(const record of components.values())record.view.visibility(value);
+  }
   function refreshCamera(){cameraControls?.flush();for(const record of components.values())record.view.refreshCamera?.();}
   const interactive=()=>{if(!disposed){refreshCamera();pageMeta?.flush();textInputs.flush();keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();for(const element of viewElements.values())if(element.weappDeferredLoad&&element.weappDeferredLoad===element.getAttribute?.('src')&&element.complete&&element.naturalWidth){element.weappDeferredLoad=null;emitNative(element,'load',{width:element.naturalWidth,height:element.naturalHeight});}}};const interactiveTarget=mount.virtualRange?placement?.parking||document:mount;interactiveTarget.addEventListener?.('now-page-interactive',interactive);
   const resized=()=>{if(!disposed){pageMeta?.resize();schedule();}};root.addEventListener?.('resize',resized);
   const releaseImages=root.__nowImageResources?.subscribe(()=>{if(!disposed)schedule();});
-  function destroy(){if(disposed)return;lazyState.views.delete(schedule);pendingLazy.clear();if(!placement)lazyState.closed=true;webViewControls?.dispose();videoControls?.dispose();mapControls?.dispose();cameraControls?.dispose();a11y?.dispose();pageMeta?.dispose();virtualLists?.dispose();for(const entry of remoteImages.values())entry.task?.abort?.();remoteImages.clear();root.removeEventListener?.('resize',resized);interactiveTarget.removeEventListener?.('now-page-interactive',interactive);keyboardAccessories?.dispose();editorControls?.dispose();textInputs.dispose();interactions.disposeOwner(instanceId);project([]);pickerControls?.dispose();nativeControls?.dispose();interactiveControls?.dispose();layerControls?.dispose();disposed=true;releasePageStyle?.();sharedPageStyle?.remove();for(const style of ownedStyles)style.remove();releaseImages?.();callbacks=[];port.logic.destroy();return drive((function*(){for(const node of previous)yield* drop(node);components.clear();viewElements.clear();})());}
+  function destroy(){if(disposed)return;lazyState.views.delete(schedule);pendingLazy.clear();if(!placement)lazyState.closed=true;webViewControls?.dispose();videoControls?.dispose();mapControls?.dispose();cameraControls?.dispose();a11y?.dispose();pageMeta?.dispose();virtualLists?.dispose();for(const entry of remoteImages.values())entry.task?.abort?.();remoteImages.clear();root.removeEventListener?.('resize',resized);interactiveTarget.removeEventListener?.('now-page-interactive',interactive);keyboardAccessories?.dispose();editorControls?.dispose();textInputs.dispose();interactions.disposeOwner(instanceId);project([]);pickerControls?.dispose();nativeControls?.dispose();interactiveControls?.dispose();layerControls?.dispose();disposed=true;releasePageStyle?.();sharedPageStyle?.remove();for(const style of ownedStyles)style.remove();releaseImages?.();callbacks=[];port.logic.destroy();return drive((function*(){yield* dropRenderTrees(false);components.clear();viewElements.clear();})());}
   async function query(operations){
     const receipt=render();if(receipt&&!receipt.settled)await receipt.done;if(disposed)throw new ErrorType('视图已销毁',{code:'PAGE_UNLOADED'});
     const tools=queryTools,selector=config.componentSelector(message=>new ErrorType(message,{code:'INVALID_ARGUMENT'}));
@@ -391,7 +451,7 @@ function createDomBackend(environment) {
     return tools.measure(root,mount,operations,value=>{const parts=selector.parse(value);return [...nodes.values()].filter(node=>!node.element.virtualRange&&selector.matchesNode(node,parts,nodes)).map(node=>node.element);},element=>{const attrs=elements.get(element)?.attrs||{},dataset={};for(const[key,value]of Object.entries(attrs))if(key.startsWith('data-')&&value!==undefined)dataset[key.slice(5).replace(/-([a-z])/g,(_match,char)=>char.toUpperCase())]=JSON.stringify(value);return{dataset};},viewport,{imageSource:canvasImageSource,contextMarker:environment.remote,...(environment.remote?{editorMarker:element=>({__nowEditorContext:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId}})}:{}),...(environment.remote?{nodeMarker:element=>({__nowCanvasNode:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId,width:Number((element.weappCanvas||element).width)||300,height:Number((element.weappCanvas||element).height)||150}})}:{})});
   }
   refreshSharedStyles();
-  const api={refreshSharedStyles,refreshCamera,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),isIdle:()=>!disposed&&!dirty&&!scheduled&&!port.logic.inspect().pending&&[...components.values()].every(record=>record.view.isIdle()),editor:(nodeId,method,value)=>editorControls.execute(nodeId,method,value),canvasNode:nodeId=>{const found=viewElements.get(nodeId),element=found?.weappCanvas||found;if(disposed||!element||String(element.tagName).toUpperCase()!=='CANVAS')throw new ErrorType('画布节点已销毁',{code:'PAGE_UNLOADED'});return element;},back:()=>layerControls?.back()||false,project,query,render,schedule,pageLifetime,markChanges,setExternal,visibility,refreshControls,moved,
+  const api={refreshSharedStyles,refreshCamera,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),isIdle:()=>!disposed&&!dirty&&!scheduled&&!port.logic.isBroken()&&!port.logic.inspect().pending&&[...components.values()].every(record=>record.view.isIdle()),editor:(nodeId,method,value)=>editorControls.execute(nodeId,method,value),canvasNode:nodeId=>{const found=viewElements.get(nodeId),element=found?.weappCanvas||found;if(disposed||!element||String(element.tagName).toUpperCase()!=='CANVAS')throw new ErrorType('画布节点已销毁',{code:'PAGE_UNLOADED'});return element;},back:()=>layerControls?.back()||false,project,query,render,schedule,pageLifetime,markChanges,setExternal,visibility,refreshControls,moved,
     show(){mount.hidden=false;visibility(true);const receipt=render();pageLifetime('show');if(root.scrollTo)root.scrollTo(scroll[0],scroll[1]);return receipt;},
     hide(){visibility(false);pageLifetime('hide');scroll=[root.scrollX||0,root.scrollY||0];},
     destroy

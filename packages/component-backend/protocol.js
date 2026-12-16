@@ -109,7 +109,7 @@ function createViewProtocol() {
       if(result&&typeof result.then==='function')Promise.resolve(result).then(value=>finish(value),failure=>finish(undefined,failure));else finish(result);
       return true;
     }
-    return Object.freeze({id:options.id,receive,
+    return Object.freeze({id:options.id,receive,isBroken:()=>broken,
       create(){return commit('create',{route:options.route,kind:options.kind||'page',...(options.parentId?{parentId:options.parentId}:{}),data:current,visible});},
       update(value,forced=[]){const next=data(value),set=Object.create(null),remove=Object.keys(current).filter(key=>!Object.hasOwn(next,key));for(const key of Object.keys(next))if(!Object.hasOwn(current,key)||JSON.stringify(current[key])!==JSON.stringify(next[key]))set[key]=next[key];const receipt=commit('update',{set,remove,forced:[...new Set(forced)]});current=next;return receipt;},
       reset(value=current){const next=data(value);for(const item of pending.values()){clear(item.timer);item.receipt.fail(error('VIEW_RESET','视图重同步取代旧提交'));}pending.clear();bindingFloor=revision+1;broken=false;nodes.clear();const receipt=commit('reset',{route:options.route,kind:options.kind||'page',...(options.parentId?{parentId:options.parentId}:{}),visible,data:next,forced:Object.keys(next)});current=next;return receipt;},

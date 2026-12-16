@@ -28,6 +28,7 @@ export interface ProtocolInspection {id: string; revision: number; closed: boole
 export interface ProtocolLogic {
   readonly id: string;
   receive(packet: unknown): boolean;
+  isBroken(): boolean;
   create(): Receipt;
   update(data: Dictionary, forced?: string[]): Receipt;
   reset(data?: Dictionary): Receipt;

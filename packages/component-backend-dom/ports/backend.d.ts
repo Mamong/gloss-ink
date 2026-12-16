@@ -1,4 +1,4 @@
-// Generated from component-backend/index.d.ts; SHA-256 5de8bb820332bb937e12f27d87880596a939c5b71769f715add2e6d8cb2bd672
+// Generated from component-backend/index.d.ts; SHA-256 5b548742cc7b81cb214a6dc6c430ac8349d3bd8535622a98362b8ad30ceaa8c1
 // Regenerate with npm run types:component-ports
 /** Platform-neutral protocol data; validated and copied at runtime. */
 export type Dictionary = Record<string, unknown>;
@@ -30,6 +30,7 @@ export interface ProtocolInspection {id: string; revision: number; closed: boole
 export interface ProtocolLogic {
   readonly id: string;
   receive(packet: unknown): boolean;
+  isBroken(): boolean;
   create(): Receipt;
   update(data: Dictionary, forced?: string[]): Receipt;
   reset(data?: Dictionary): Receipt;

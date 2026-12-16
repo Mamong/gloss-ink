@@ -133,3 +133,69 @@ test('nested child renders preserve properties and attached ordering with cached
   assert.ok(f.lifetimes.indexOf('child:attached') < f.lifetimes.indexOf('leaf:attached'));
   assert.equal(f.lifetimes.filter(x => x === 'leaf:ready').length, 1);
 });
+
+test('a failed render preserves its error and the next show restores the view and event bindings', async t => {
+  let rejectAttach = false, attachments = 0;
+  const f = fixture(t, {
+    remote: true,
+    pageTemplate: '<view><bench wx:if="{{present}}" id="child" value="{{value}}"/><button id="echo" bindtap="handleTap">{{echo}}</button></view>',
+    intercept(message, run) {
+      if (rejectAttach && message.method === 'component.attach') {
+        rejectAttach = false;
+        throw Object.assign(new Error('transient attach failure'), {code: 'VIEW_RENDER'});
+      }
+      if (message.method === 'component.attach') attachments++;
+      return run();
+    }
+  });
+  let taps = 0;
+  f.pageObject.handleTap = event => {if (event.type === 'tap') taps++;};
+  f.pageObject.data.present = false;
+  await finish(f.view.show());
+  rejectAttach = true;
+  await assert.rejects(f.update({present: true, echo: 'interrupted'}), {message: 'transient attach failure'});
+  f.view.hide();
+  f.pageObject.data.echo = 'restored';
+  await finish(f.view.show());
+  assert.equal(f.root.document.querySelectorAll('#child').length, 1);
+  assert.equal(f.root.document.querySelector('#echo').textContent, 'restored');
+  assert.equal(attachments, 1);
+  f.root.document.querySelector('#echo').click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(taps, 1);
+  const child = f.root.document.querySelector('#child');
+  await f.update({echo: 'incremental', value: 17});
+  assert.strictEqual(f.root.document.querySelector('#child'), child);
+  assert.equal(child.shadowRoot.querySelector('.child-value').textContent, '17');
+});
+
+test('an update queued behind a failed patch recovers without duplicating partially inserted nodes', async t => {
+  let rejectProperties;
+  let holdProperties = false;
+  const f = fixture(t, {
+    remote: true,
+    pageTemplate: '<view><text wx:if="{{insert}}" id="partial">{{echo}}</text><bench id="child" value="{{value}}"/></view>',
+    intercept(message, run) {
+      if (holdProperties && message.method === 'component.properties') {
+        holdProperties = false;
+        return new Promise((_resolve, reject) => {rejectProperties = reject;});
+      }
+      return run();
+    }
+  });
+  await finish(f.view.show());
+  holdProperties = true;
+  const first = f.update({insert: true, value: 3});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof rejectProperties, 'function');
+  assert.equal(f.root.document.querySelectorAll('#partial').length, 1);
+  const following = f.update({echo: 'recovered queue', value: 4});
+  const originalFailure = assert.rejects(first, {message: 'transient properties failure'});
+  rejectProperties(new Error('transient properties failure'));
+  await originalFailure;
+  await following;
+  const nodes = f.root.document.querySelectorAll('#partial');
+  assert.equal(nodes.length, 1);
+  assert.equal(nodes[0].textContent, 'recovered queue');
+  assert.equal(f.root.document.querySelector('#child').shadowRoot.querySelector('.child-value').textContent, '4');
+});
