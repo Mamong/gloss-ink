@@ -14,7 +14,7 @@ function placeholderClone(rule,name){
  return rule.clone({selector:attr.toString()+'::placeholder',nodes:declaration.map(node=>node.clone())});
 }
 function compile(entries, read, asset, diagnostic, scope, customTags = [], settings = {}) {
-  const origins = new WeakMap();
+  const origins = new WeakMap(), tagSelectors = new Map();
   function load(file, ancestors = []) {
     if (ancestors.includes(file)) { diagnostic('error', 'WXSS_IMPORT_CYCLE', file, 0, '样式循环引用：' + [...ancestors, file].join(' → ')); return postcss.root(); }
     const source = read(file, true); if (source === null) return postcss.root();
@@ -50,12 +50,8 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
       if(settings.virtualHost&&/:host(?:-context)?\b/.test(rule.selector))diagnostic('error','VIRTUAL_HOST_STYLE',file,rule.source.start.offset,'virtualHost没有可供:host选择的元素；请使用模板内的class');
       if(settings.sharing){let complex=false;selectors(tree=>tree.each(selector=>{const nodes=selector.nodes;if(nodes[0]?.type!=='class'||nodes.slice(1).some(node=>node.type!=='pseudo'||node.nodes?.length))complex=true;})).processSync(rule.selector);if(complex)diagnostic('warning','SHARED_STYLE_SELECTOR',file,rule.source.start.offset,'共享样式只导出简单类及无参数伪类；此复杂规则仍只作用于本模板');}
       try {
-        rule.selector = selectors(tree => tree.walkTags(node => {
-          if (node.value === 'page') node.replaceWith(selectors.className({value: 'weapp-page'}));
-          else if (tags.has(node.value) || customTags.includes(node.value)) node.replaceWith(selectors.className({value: 'weapp-' + node.value}));
-        })).processSync(rule.selector);
         if (scope) rule.selector = selectors(tree => tree.each(selector => {
-          const page = selector.nodes.find(node => node.type === 'class' && node.value === 'weapp-page');
+          const page = selector.nodes.find(node => node.type === 'tag' && node.value === 'page' || node.type === 'class' && node.value === 'weapp-page');
           // The route boundary must not make authored selectors more specific.
           // Keep the existing page-root selector when it is explicitly addressed.
           const prefix = selectors().astSync(':where(' + scope + ')').nodes[0].nodes;
@@ -71,10 +67,31 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
         const child = selector.clone(), nodes = child.nodes;
         let last = -1; nodes.forEach((node,index) => { if (node.type === 'combinator') last = index; });
         const leaf = nodes.slice(last + 1), target = leaf[0];
-        if (last < 0 || target?.type !== 'class' || !/^weapp-(?:button|navigator|input|text|view)$/.test(target.value) || leaf.slice(1).some(node => node.type !== 'pseudo' || node.nodes?.length)) return;
-        target.replaceWith(selectors().astSync('::slotted(.' + target.value + ')').nodes[0].nodes[0]); projected.push(child.toString());
+        const projectedClass = target?.type === 'tag' && tags.has(target.value) ? 'weapp-' + target.value : target?.type === 'class' ? target.value : '';
+        if (last < 0 || !/^weapp-(?:button|navigator|input|text|view)$/.test(projectedClass) || leaf.slice(1).some(node => node.type !== 'pseudo' || node.nodes?.length)) return;
+        target.replaceWith(selectors().astSync('::slotted(.' + projectedClass + ')').nodes[0].nodes[0]); projected.push(child.toString());
       })).processSync(rule.selector);
       if (projected.length) rule.after(rule.clone({selector: projected.join(',')}));
+    });
+    root.walkRules(rule => {
+      if (rule.parent.type === 'atrule' && /keyframes$/i.test(rule.parent.name)) return;
+      try {
+        rule.selector = selectors(tree => tree.walkTags(node => {
+          const name = node.value;
+          if (name !== 'page' && !tags.has(name) && !customTags.includes(name)) return;
+          if (node.parent.parent?.value === '::slotted') {
+            // The virtual host projection adapter consumes a single class selector here.
+            node.replaceWith(selectors.className({value:'weapp-' + name}));
+            return;
+          }
+          // The class tests membership. The always-matching :is() adds only the original type weight.
+          if (!tagSelectors.has(name)) tagSelectors.set(name, selectors().astSync(':is(*,wx-' + name + '):where(.weapp-' + name + ')').first.nodes);
+          const mapped = tagSelectors.get(name).map(node => node.clone());
+          mapped[0].spaces.before = node.spaces.before;
+          mapped[1].spaces.after = node.spaces.after;
+          node.replaceWith(...mapped);
+        })).processSync(rule.selector);
+      } catch (error) { diagnostic('error', 'WXSS_SELECTOR', file, rule.source.start.offset, error.message); }
     });
     root.walkDecls(declaration => {
       const tree = values(declaration.value);

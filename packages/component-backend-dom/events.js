@@ -1,7 +1,7 @@
 'use strict';
 function createComponentViews(root, logicalEvents) {
  'use strict';
- const document=root.document,owners=new WeakMap(),processed=new WeakSet();let guard;
+ const document=root.document,owners=new WeakMap(),processed=new WeakSet(),buttonKeys=new WeakMap();let guard;
  const parent=node=>node?.parentNode||node?.parentElement;
  const children=node=>Array.from(node?.childNodes||node?.children||[]);
  function physical(element){if(!element?.virtualRange)return [element];const list=children(parent(element.start)),first=list.indexOf(element.start),last=list.indexOf(element.end);return first>=0&&last>=first?list.slice(first,last+1):[element.start,element.end];}
@@ -32,9 +32,14 @@ function createComponentViews(root, logicalEvents) {
  function merge(...tables){const out={};for(const table of tables)for(const [name,rules]of Object.entries(table||{}))(out[name]||=[]).push(...rules);return out;}
  const ancestors=(...args)=>logicalEvents.path(...args);
  const key=binding=>logicalEvents.key(binding);
- function route(source,name,detail,settings={},original={}){
+ function activateButton(element,event){
+  if (event.isTrusted !== true || buttonKeys.has(element)) return;
+  buttonKeys.set(element,event);
+  try { element.click(); } finally { buttonKeys.delete(element); }
+ }
+ function route(source,name,detail,settings={},original={},activation=original){
   const continued=logicalEvents.route(source,name,detail,settings,original);
-  if(continued&&!original.defaultPrevented){if(name==='tap'&&source.tag==='button'&&source.attrs['open-type']==='share')source.eventView.special(source,'@share',original);if(name==='tap'&&source.tag==='button'&&source.attrs['open-type']==='send'&&original.isTrusted===true)source.eventView.special(source,'@send',original);if(name==='tap'&&source.tag==='navigator')source.eventView.special(source,'@navigate',original);if(name==='tap'){const functional=ancestors(source).find(node=>node.tag==='functional-page-navigator');if(functional&&(!guard||guard(functional,original)))functional.eventView.special(functional,'@functional',original);}}
+  if(continued&&!original.defaultPrevented){if(name==='tap'&&source.tag==='button'&&source.attrs['open-type']==='share')source.eventView.special(source,'@share',original);if(name==='tap'&&source.tag==='button'&&source.attrs['open-type']==='send'&&activation.isTrusted===true)source.eventView.special(source,'@send',activation);if(name==='tap'&&source.tag==='navigator')source.eventView.special(source,'@navigate',original);if(name==='tap'){const functional=ancestors(source).find(node=>node.tag==='functional-page-navigator');if(functional&&(!guard||guard(functional,original)))functional.eventView.special(functional,'@functional',original);}}
   return continued;
  }
  function native(event){if(processed.has(event))return;processed.add(event);let element=event.composedPath?.()[0]||event.target;while(element&&!owners.has(element))element=element.parentElement||element.host;const source=owners.get(element);if(!source||!source.eventView.live()||guard&&!guard(source,event))return;
@@ -43,14 +48,17 @@ function createComponentViews(root, logicalEvents) {
   if(event.type==='keydown'&&source.tag==='functional-page-navigator'&&['Enter',' '].includes(event.key)){event.preventDefault?.();if(!event.repeat)source.eventView.special(source,'@functional',event);return;}
   if(type==='confirm'&&event.key!=='Enter'){if(source.tag==='navigator'&&event.key===' '){event.preventDefault?.();source.eventView.special(source,'@navigate',event);}return;}
   const detail=event.type.startsWith('weapp:')?event.detail:source.eventView.detail(source,event,type);
-  route(source,type,detail,{bubbles:true,composed:true,capturePhase:true},event);
+  // Consume the original key event before user handlers can trigger another click.
+  const activation = type === 'tap' ? buttonKeys.get(source.element) : undefined;
+  if (activation) buttonKeys.delete(source.element);
+  route(source,type,detail,{bubbles:true,composed:true,capturePhase:true},event,activation);
   if(event.type==='keydown'&&source.tag==='navigator'&&event.key==='Enter'&&!event.defaultPrevented){event.preventDefault?.();source.eventView.special(source,'@navigate',event);}
  }
  function bind(element,node){owners.set(element,node);if(element.virtualRange||element.__nowLogicalEvents)return;element.__nowLogicalEvents=true;
   for(const type of ['click','input','change','focus','blur','keydown','touchstart','touchmove','touchend','touchcancel','touchforcechange','submit','reset','load','error',...(node.tag==='video'?['play','pause','ended','timeupdate','loadedmetadata','waiting','progress','seeking','seeked','durationchange','fullscreenchange']:[]),...(node.tag==='map'?['markertap','callouttap','controltap','regionchange','poitap','labeltap','anchorpointtap','updated']:[])])element.addEventListener(type,native);
   for(const binding of node.events||[])element.addEventListener('weapp:'+binding.name,native);
  }
- return {range,physical,move,after,markProjection,css,style,merge,bind,route,path:ancestors,key,setGuard(value){guard=value;}};
+ return {range,physical,move,after,markProjection,css,style,merge,bind,route,activateButton,path:ancestors,key,setGuard(value){guard=value;}};
 }
 
 module.exports = createComponentViews;

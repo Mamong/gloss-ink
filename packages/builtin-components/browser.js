@@ -5,11 +5,16 @@ const createBrowserAttributes=require('./attributes');
 const patchProgress=require('./progress');
 const createMediaFrames=require('./media-frames');
 const createFunctionalPageNavigator=require('./functional-page-navigator');
+const createBrowserButton = require('./button');
 function createBrowserComponents(root,options={}){
  const {Error:ErrorType=Error,style=value=>String(value??''),emit:emitNative=()=>{},node:nodeFor=()=>undefined,interactive=()=>true}=options;
  const catalog=createBuiltinCatalog(),registry=createBuiltinRegistry({Error:ErrorType}),document=root.document;
  const functionalPage=createFunctionalPageNavigator(root,options);
  registry.register('functional-page-navigator',{nodeName:'div',...functionalPage});
+ registry.register('button', createBrowserButton(root, {
+   interactive: element => interactive(nodeFor(element)),
+   activate: options.activateButton || (element => element.click()),
+ }));
  let applyAttributes;const mediaFrames=createMediaFrames(root,{...options,attributes:(...args)=>applyAttributes(...args)});
  function create(element,node){
     if(['canvas','video'].includes(node.tag)){mediaFrames.create(element,node);return;}
@@ -30,7 +35,6 @@ function createBrowserComponents(root,options={}){
  }
  function created(element,node){
     if(node.tag==='navigator'){element.setAttribute('role','link');element.setAttribute('tabindex','0');}
-    if(node.tag==='button')element.type='button';
     if (['switch','checkbox','radio'].includes(node.tag)) element.type = node.tag === 'radio' ? 'radio' : 'checkbox';
  }
  function attributes(element,next,old,node){
@@ -77,9 +81,9 @@ const colors={success:'#07c160',success_no_circle:'#09bb07',info:'#10aeff',warn:
       element.weappOutput.style.width=String(range.max).length*.5+'em';element.weappOutput.hidden=!next['show-value'];element.weappOutput.textContent=element.value;
     }
  }
- const createTags=new Set(['image','slider','canvas','video']),createdTags=new Set(['navigator','button','switch','checkbox','radio']);
+ const createTags=new Set(['image','slider','canvas','video']),createdTags=new Set(['navigator','switch','checkbox','radio']);
  const attributeTags=new Set(['scroll-view','progress','icon','input','textarea','switch','checkbox','radio','image','slider','canvas','video']);
- for(const [name,nodeName]of Object.entries(catalog.nodeNames).filter(([name])=>name!=='functional-page-navigator'))registry.register(name,{nodeName:['canvas','video'].includes(name)?'div':nodeName,...(createTags.has(name)?{create}:{}),...(createdTags.has(name)?{created}:{}),...(name==='progress'?{remove:element=>element.weappProgress?.release()}:{}),...(['canvas','video'].includes(name)?{remove:element=>mediaFrames.remove(element)}:{}),...(attributeTags.has(name)?{attributes}:{})});
+ for(const [name,nodeName]of Object.entries(catalog.nodeNames).filter(([name])=>!registry.has(name)))registry.register(name,{nodeName:['canvas','video'].includes(name)?'div':nodeName,...(createTags.has(name)?{create}:{}),...(createdTags.has(name)?{created}:{}),...(name==='progress'?{remove:element=>element.weappProgress?.release()}:{}),...(['canvas','video'].includes(name)?{remove:element=>mediaFrames.remove(element)}:{}),...(attributeTags.has(name)?{attributes}:{})});
  applyAttributes=createBrowserAttributes({...options,root,registry});
  return Object.freeze({...registry,attributes:(element,old,node)=>['canvas','video'].includes(node.tag)?mediaFrames.attributes(element,old,node):applyAttributes(element,old,node)});
 }
