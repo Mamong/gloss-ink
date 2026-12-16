@@ -15,6 +15,17 @@ function placeholderClone(rule,name){
 }
 function compile(entries, read, asset, diagnostic, scope, customTags = [], settings = {}) {
   const origins = new WeakMap(), tagSelectors = new Map();
+  // In the app stylesheet, selectors for built-in types that do not name a
+  // scoped class can also match controls inside component templates.
+  function isGlobalType(selector) {
+    const first = selector.first;
+    if (first?.type !== 'tag' || first.value === 'page' || !tags.has(first.value)) return false;
+    let global = true;
+    selector.walk(node => {
+      if (['class', 'id', 'combinator'].includes(node.type)) global = false;
+    });
+    return global;
+  }
   function load(file, ancestors = []) {
     if (ancestors.includes(file)) { diagnostic('error', 'WXSS_IMPORT_CYCLE', file, 0, '样式循环引用：' + [...ancestors, file].join(' → ')); return postcss.root(); }
     const source = read(file, true); if (source === null) return postcss.root();
@@ -73,9 +84,26 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
       })).processSync(rule.selector);
       if (projected.length) rule.after(rule.clone({selector: projected.join(',')}));
     });
+    const appTypeScope = settings.appTypeScope && file === 'app.wxss' ? settings.appTypeScope : null;
+    const onlyGlobalTypes = settings.onlyGlobalTypes === true;
     root.walkRules(rule => {
       if (rule.parent.type === 'atrule' && /keyframes$/i.test(rule.parent.name)) return;
       try {
+        if (appTypeScope || onlyGlobalTypes) {
+          rule.selector = selectors(tree => tree.each(selector => {
+            if (isGlobalType(selector)) {
+              if (appTypeScope) {
+                selector.prepend(selectors.combinator({value:' '}));
+                selector.prepend(selectors().astSync(':where(' + appTypeScope + ')').first.first);
+              }
+            } else if (onlyGlobalTypes) {
+              selector.remove();
+            } else {
+              scopeOwnerSelector(selector, settings.owner);
+            }
+          })).processSync(rule.selector);
+          if (!rule.selector) { rule.remove(); return; }
+        }
         rule.selector = selectors(tree => tree.walkTags(node => {
           const name = node.value;
           if (name !== 'page' && !tags.has(name) && !customTags.includes(name)) return;
@@ -110,7 +138,7 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
       });
       declaration.value = tree.toString();
     });
-    if(settings.owner)return postcss.parse(owned(root.toString(),settings.owner));
+    if(settings.owner&&!appTypeScope)return postcss.parse(owned(root.toString(),settings.owner));
     return root;
   }
   return entries.map(file => load(file).toString()).join('\n');
@@ -133,8 +161,31 @@ function externalRules(css,owner) {
   if(owner)for(const key of Object.keys(result))result[key]=result[key].map(css=>owned(css,owner));
   return result;
 }
-function owned(css,owner){
- const root=postcss.parse(css);root.walkRules(rule=>{if(rule.parent.type==='atrule'&&/keyframes$/i.test(rule.parent.name))return;rule.selector=selectors(tree=>tree.each(selector=>{let compound=[];const flush=()=>{if(!compound.length)return;if(!compound.some(node=>node.type==='pseudo'&&/^::?host(?:-context)?$|^::slotted$/.test(node.value))){const attribute=selectors().astSync(':where([data-weapp-owner~="'+owner+'"])').nodes[0].nodes[0].clone();const pseudo=compound.find(node=>node.type==='pseudo'&&node.value.startsWith('::'));if(pseudo)selector.insertBefore(pseudo,attribute);else selector.insertAfter(compound.at(-1),attribute);}compound=[];};for(const node of [...selector.nodes]){if(node.type==='combinator')flush();else compound.push(node);}flush();})).processSync(rule.selector);});return root.toString();
+function scopeOwnerSelector(selector, owner) {
+  let compound = [];
+  function flush() {
+    if (!compound.length) return;
+    if (!compound.some(node => node.type === 'pseudo' && /^::?host(?:-context)?$|^::slotted$/.test(node.value))) {
+      const attribute = selectors().astSync(':where([data-weapp-owner~="' + owner + '"])').first.first;
+      const pseudo = compound.find(node => node.type === 'pseudo' && node.value.startsWith('::'));
+      if (pseudo) selector.insertBefore(pseudo, attribute);
+      else selector.insertAfter(compound.at(-1), attribute);
+    }
+    compound = [];
+  }
+  for (const node of [...selector.nodes]) {
+    if (node.type === 'combinator') flush();
+    else compound.push(node);
+  }
+  flush();
+}
+function owned(css, owner) {
+  const root = postcss.parse(css);
+  root.walkRules(rule => {
+    if (rule.parent.type === 'atrule' && /keyframes$/i.test(rule.parent.name)) return;
+    rule.selector = selectors(tree => tree.each(selector => scopeOwnerSelector(selector, owner))).processSync(rule.selector);
+  });
+  return root.toString();
 }
 return {compile, externalRules, owned};
 }
