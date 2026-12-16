@@ -88,18 +88,31 @@ function parse(source, file, diagnostic) {
   return roots;
 }
 function documents(source,file,diagnostic,settings={}) {
-  const cache=new Map(),active=new Set(),wxs=settings.wxs||wxsCompiler.createCompiler(settings.read||(()=>null),diagnostic,settings.onWxsReference);
-  function visit(file,source){
-    if(active.has(file)){diagnostic('error','WXML_IMPORT_CYCLE',file,0,'模板引用循环');return null;}if(cache.has(file))return cache.get(file);
-    if(cache.size>=128){diagnostic('error','WXML_IMPORT_LIMIT',file,0,'模板文件超过 128 个');return null;}
-    active.add(file);const doc={file,nodes:parse(source,file,diagnostic),definitions:new Map(),imports:[]};cache.set(file,doc);
+  const cache=new Map(),includes=new Map(),active=new Set();
+  const wxs=settings.wxs||wxsCompiler.createCompiler(settings.read||(()=>null),diagnostic,settings.onWxsReference);
+  function visit(file,source,includeOnly=false){
+    if(active.has(file)){diagnostic('error','WXML_IMPORT_CYCLE',file,0,'模板引用循环');return null;}
+    const documents=includeOnly?includes:cache;
+    if(documents.has(file))return documents.get(file);
+    if(!cache.has(file)&&!includes.has(file)&&new Set([...cache.keys(),...includes.keys()]).size>=128){diagnostic('error','WXML_IMPORT_LIMIT',file,0,'模板文件超过 128 个');return null;}
+    active.add(file);const doc={file,nodes:parse(source,file,diagnostic),definitions:new Map(),imports:[]};documents.set(file,doc);
     function annotate(nodes){for(const node of nodes){node.file=file;annotate(node.children||[]);}}annotate(doc.nodes);
-    function reference(node){const attr=node.attrs.src;if(!attr||typeof attr.value!=='string'||attr.value.includes('{{')||/^(?:[a-z]+:|\/\/)/i.test(attr.value)||/[\\\0?#]/.test(attr.value)){diagnostic('error','WXML_IMPORT_PATH',file,node.offset,'模板引用需要静态的项目内 WXML 路径');return null;}const target=path.posix.normalize(attr.value.startsWith('/')?attr.value.slice(1):path.posix.join(path.posix.dirname(file),attr.value));if(target.startsWith('../')||!target.endsWith('.wxml')){diagnostic('error','WXML_IMPORT_PATH',file,attr.offset,'模板路径必须位于项目内且为 .wxml');return null;}if(!settings.read){diagnostic('error','WXML_IMPORT_PATH',file,attr.offset,'模板读取器未配置');return null;}settings.onReference?.(file,target,attr.offset);const text=settings.read(target);return text===null?null:visit(target,text);}
+    function reference(node,includeOnly=false){const attr=node.attrs.src;if(!attr||typeof attr.value!=='string'||attr.value.includes('{{')||/^(?:[a-z]+:|\/\/)/i.test(attr.value)||/[\\\0?#]/.test(attr.value)){diagnostic('error','WXML_IMPORT_PATH',file,node.offset,'模板引用需要静态的项目内 WXML 路径');return null;}const target=path.posix.normalize(attr.value.startsWith('/')?attr.value.slice(1):path.posix.join(path.posix.dirname(file),attr.value));if(target.startsWith('../')||!target.endsWith('.wxml')){diagnostic('error','WXML_IMPORT_PATH',file,attr.offset,'模板路径必须位于项目内且为 .wxml');return null;}if(!settings.read){diagnostic('error','WXML_IMPORT_PATH',file,attr.offset,'模板读取器未配置');return null;}settings.onReference?.(file,target,attr.offset);const text=settings.read(target);return text===null?null:visit(target,text,includeOnly);}
     function expand(nodes,top){const result=[];for(const node of nodes){
-      if(node.tag==='wxs'){if(!top)diagnostic('error','WXS_DECLARATION',file,node.offset,'当前WXS声明仅支持WXML顶层');else wxs.declaration(file,node);continue;}
+      if(node.tag==='wxs'){if(includeOnly)continue;if(!top)diagnostic('error','WXS_DECLARATION',file,node.offset,'当前WXS声明仅支持WXML顶层');else wxs.declaration(file,node);continue;}
       if(node.tag==='import'){if(!top||Object.keys(node.attrs).some(key=>key!=='src'))diagnostic('error','WXML_IMPORT',file,node.offset,'import 仅支持顶层静态 src');const target=reference(node);if(target)doc.imports.push(target);continue;}
-      if(node.tag==='include'){if(Object.keys(node.attrs).some(key=>key!=='src'))diagnostic('error','WXML_IMPORT',file,node.offset,'include 仅支持静态 src');const target=reference(node);if(target){if(wxs.scopes[target.file]&&Object.keys(wxs.scopes[target.file]).length)diagnostic('error','WXS_INCLUDE_SCOPE',file,node.offset,'当前include不支持包含WXS声明的文件；请使用import/template或在当前文档声明模块');result.push(...target.nodes);}continue;}
-      if(node.tag==='template'&&node.attrs.name){const name=node.attrs.name.value;if(!top||typeof name!=='string'||!/^[A-Za-z_][\w-]*$/.test(name)||doc.definitions.has(name))diagnostic('error','WXML_TEMPLATE_NAME',file,node.offset,'模板名无效或重复');else doc.definitions.set(name,{...node,children:expand(node.children,false)});continue;}
+      if(node.tag==='include'){
+        if(Object.keys(node.attrs).some(key=>key!=='src'))diagnostic('error','WXML_IMPORT',file,node.offset,'include 仅支持静态 src');
+        const target=reference(node,true);
+        if(target){
+          // Included markup uses the caller's bindings. Keep its file for paths and diagnostics.
+          const bind=node=>({...node,scopeFile:file,...(node.children?{children:node.children.map(bind)}:{})});
+          result.push(...target.nodes.map(bind));
+          for(const imported of target.imports)if(!doc.imports.includes(imported))doc.imports.push(imported);
+        }
+        continue;
+      }
+      if(node.tag==='template'&&node.attrs.name){if(includeOnly)continue;const name=node.attrs.name.value;if(!top||typeof name!=='string'||!/^[A-Za-z_][\w-]*$/.test(name)||doc.definitions.has(name))diagnostic('error','WXML_TEMPLATE_NAME',file,node.offset,'模板名无效或重复');else doc.definitions.set(name,{...node,children:expand(node.children,false)});continue;}
       result.push({...node,...(node.children?{children:expand(node.children,false)}:{})});
     }return result;}
     doc.nodes=expand(doc.nodes,true);active.delete(file);settings.onDocument?.(file,[...doc.nodes,...[...doc.definitions.values()].flatMap(node=>node.children)]);return doc;
@@ -107,7 +120,11 @@ function documents(source,file,diagnostic,settings={}) {
   const entry=visit(file,source);return {entry,all:[...cache.values()],wxs};
 }
 function compile(source, file, diagnostic, settings = {}) {
-  let sequence = 0,currentFile=file;
+  let sequence = 0,currentFile=file,scopeFile=file;
+  function enter(node) {
+    currentFile=node.file||file;
+    scopeFile=node.scopeFile||currentFile;
+  }
   const loaded=documents(source,file,diagnostic,settings);
   function placement(nodes,parent){for(let index=0;index<nodes.length;index++){
     const node=nodes[index];
@@ -119,11 +136,12 @@ function compile(source, file, diagnostic, settings = {}) {
   const identifiers = name => /^[A-Za-z_$][\w$]*$/.test(name) && !blocked.has(name);
   function issue(code, offset, message) { diagnostic('error', code, currentFile, offset, message); }
   function wxsPath(node){
-    if(node.type==='Identifier'&&Object.hasOwn(loaded.wxs.scopes[currentFile]||{},node.name))return{name:node.name,path:[]};
+    if(node.type==='ParenthesizedExpression')return wxsPath(node.expression);
+    if(node.type==='Identifier'&&Object.hasOwn(loaded.wxs.scopes[scopeFile]||{},node.name))return{name:node.name,path:[]};
     if(node.type==='MemberExpression'){const owner=wxsPath(node.object);if(owner)return {...owner,path:[...owner.path,node.computed?node.property:{type:'Literal',value:node.property.name,start:node.property.start}]};}
     return null;
   }
-  function wxsArgs(owner,offset){for(const item of owner.path)if(item.type==='Literal'&&blocked.has(String(item.value)))issue('WXS_MEMBER',offset+(item.start||0),'禁止访问WXS成员 '+item.value);return literal(currentFile)+','+literal(owner.name)+',['+owner.path.map(item=>emit(item,offset)).join(',')+']';}
+  function wxsArgs(owner,offset){for(const item of owner.path)if(item.type==='Literal'&&blocked.has(String(item.value)))issue('WXS_MEMBER',offset+(item.start||0),'禁止访问WXS成员 '+item.value);return literal(scopeFile)+','+literal(owner.name)+',['+owner.path.map(item=>emit(item,offset)).join(',')+']';}
   function emit(node, offset) {
     if (!node) return 'undefined';
     const owner=wxsPath(node);if(owner)return 'wxs.value('+wxsArgs(owner,offset)+')';
@@ -132,7 +150,8 @@ function compile(source, file, diagnostic, settings = {}) {
       case 'Identifier': return node.name === 'undefined' ? 'undefined' : 'lookup(scope,' + literal(node.name) + ')';
       case 'MemberExpression': return 'read(' + emit(node.object, offset) + ',' + (node.computed ? emit(node.property, offset) : literal(node.property.name)) + ')';
       case 'CallExpression': {const owner=wxsPath(node.callee);if(owner&&!node.arguments.some(arg=>arg.type==='SpreadElement'))return 'wxs.call('+wxsArgs(owner,offset)+',['+node.arguments.map(arg=>emit(arg,offset)).join(',')+'])';break;}
-      case 'ChainExpression': return emit(node.expression, offset);
+      case 'ChainExpression':
+      case 'ParenthesizedExpression': return emit(node.expression, offset);
       case 'BinaryExpression': if (['in', 'instanceof'].includes(node.operator)) break; return '(' + emit(node.left, offset) + node.operator + emit(node.right, offset) + ')';
       case 'LogicalExpression': return '(' + emit(node.left, offset) + node.operator + emit(node.right, offset) + ')';
       case 'UnaryExpression': if (!['!', '+', '-', '~', 'typeof', 'void'].includes(node.operator)) break; return '(' + node.operator + ' ' + emit(node.argument, offset) + ')';
@@ -147,7 +166,7 @@ function compile(source, file, diagnostic, settings = {}) {
   }
   function expr(value, offset) {
     try {
-      const node = acorn.parseExpressionAt(value, 0, {ecmaVersion: 'latest'});
+      const node = acorn.parseExpressionAt(value, 0, {ecmaVersion: 'latest', preserveParens: true});
       if (value.slice(node.end).trim()) throw new Error('表达式包含多余内容');
       return emit(node, offset);
     } catch (error) { issue('WXML_EXPRESSION', offset + (error.pos || 0), error.message); return 'undefined'; }
@@ -175,11 +194,12 @@ function compile(source, file, diagnostic, settings = {}) {
   function list(nodes) {
     const result = [];
     for (let index = 0; index < nodes.length; index++) {
-      const node = nodes[index];currentFile=node.file||file;
+      const node = nodes[index];enter(node);
       if (node.tag && node.attrs['wx:if'] && !node.attrs['wx:for']) {
         const branches = ['{test:' + value(node.attrs['wx:if'], true) + ',nodes:[' + single(strip(node, ['wx:if'])) + ']}'];
         while (nodes[index + 1]?.attrs?.['wx:elif'] || nodes[index + 1]?.attrs?.['wx:else']) {
           const next = nodes[++index], condition = next.attrs['wx:elif'];
+          enter(next);
           branches.push('{test:' + (condition ? value(condition, true) : 'null') + ',nodes:[' + single(strip(next, ['wx:elif', 'wx:else'])) + ']}');
           if (!condition) break;
         }
@@ -190,7 +210,7 @@ function compile(source, file, diagnostic, settings = {}) {
     return result.join(',');
   }
   function single(node) {
-    currentFile=node.file||file;
+    enter(node);
     if (Object.hasOwn(node, 'text')) return '{kind:"text",value:' + value({value: node.text, valueOffset: node.offset, offset: node.offset},false,true) + '}';
     const attrs = node.attrs, id = 'n' + (++sequence);
     if (attrs['wx:for']) {
@@ -203,10 +223,10 @@ function compile(source, file, diagnostic, settings = {}) {
     if (attrs['wx:if']) return '{kind:"if",branches:[{test:' + value(attrs['wx:if'], true) + ',nodes:[' + single(strip(node, ['wx:if'])) + ']}]}';
     if(node.tag==='template'){
       if(!attrs.is||Object.keys(attrs).some(key=>!['is','data'].includes(key)))issue('WXML_TEMPLATE',''+node.offset,'template 调用仅支持 is/data 和条件循环');
-      if(attrs.is&&typeof attrs.is.value==='string'&&!attrs.is.value.includes('{{')){const doc=loaded.all.find(doc=>doc.file===(node.file||file));if(doc&&!doc.definitions.has(attrs.is.value)&&!doc.imports.some(value=>value.definitions.has(attrs.is.value)))issue('WXML_TEMPLATE_MISSING',node.offset,'模板未定义或未直接导入：'+attrs.is.value);}
+      if(attrs.is&&typeof attrs.is.value==='string'&&!attrs.is.value.includes('{{')){const doc=loaded.all.find(doc=>doc.file===scopeFile);if(doc&&!doc.definitions.has(attrs.is.value)&&!doc.imports.some(value=>value.definitions.has(attrs.is.value)))issue('WXML_TEMPLATE_MISSING',node.offset,'模板未定义或未直接导入：'+attrs.is.value);}
       let data='scope=>({})';
       if(attrs.data){const raw=attrs.data.value,match=typeof raw==='string'&&/^\s*{{([\s\S]*)}}\s*$/.exec(raw);if(!match)issue('WXML_TEMPLATE_DATA',attrs.data.offset,'template.data 需要单个对象表达式');else data='scope=>'+expr('{'+match[1]+'}',attrs.data.valueOffset);}
-      return '{kind:"template",owner:'+literal(node.file||file)+',name:'+(attrs.is?value(attrs.is,true):'scope=>""')+',data:'+data+'}';
+      return '{kind:"template",owner:'+literal(scopeFile)+',name:'+(attrs.is?value(attrs.is,true):'scope=>""')+',data:'+data+'}';
     }
     if (!tags.has(node.tag) && !(settings.components || []).includes(node.tag) && !(settings.component && node.tag === 'slot')) issue('WXML_COMPONENT', node.offset, '尚未支持组件 '+node.tag+'；迁移建议：检查当前页面/组件JSON的usingComponents声明，或改用平台已实现的组件。');
     if(node.tag==='web-view'&&node.children.some(child=>!Object.hasOwn(child,'text')||child.text.trim()))issue('WXML_WEB_VIEW',node.offset,'web-view不支持子节点');
@@ -214,7 +234,10 @@ function compile(source, file, diagnostic, settings = {}) {
     if(node.tag==='rich-text'&&node.children.length)issue('WXML_COMPONENT',node.offset,'rich-text请通过nodes提供内容');
     if(node.tag==='slot'&&Object.keys(attrs).some(key=>!['name','slot'].includes(key)))issue('WXML_SLOT',node.offset,'slot 仅支持 name 和用于转发的 slot');
     const attributes = [], handlers = [];
-    for (const [name, attr] of Object.entries(attrs)) {
+    for (const [attributeName, attr] of Object.entries(attrs)) {
+      const roleAlias = attributeName === 'role' && tags.has(node.tag) && !(settings.components || []).includes(node.tag);
+      if (roleAlias && Object.hasOwn(attrs, 'aria-role')) continue;
+      const name = roleAlias ? 'aria-role' : attributeName;
       const event = /^(?:(capture)-(bind|catch):|(bind|catch|mut-bind):?)([A-Za-z][\w-]*)$/.exec(name);
       if (event) {
         if(event[3]==='mut-bind'&&!name.startsWith('mut-bind:'))issue('WXML_EVENT',attr.offset,'mut-bind需要mut-bind:事件名语法');
@@ -237,10 +260,14 @@ function compile(source, file, diagnostic, settings = {}) {
     if (node.tag === 'block' && (attributes.length || handlers.length)) issue('WXML_BLOCK', node.offset, 'block 仅支持条件和循环指令');
     return '{kind:' + literal(node.tag === 'block' ? 'block' : 'element') + ',tag:' + literal(node.tag) + ',origin:'+literal(node.file||file)+',attrs:{' + attributes.join(',') + '},events:[' + handlers.join(',') + '],nodes:[' + list(node.children) + ']}';
   }
-  settings.onWxs?.(loaded.wxs.bundle());
+  const wxsBundle = loaded.wxs.bundle();
+  settings.onWxs?.(wxsBundle);
+  const wxsExpression = !loaded.wxs.has() ? '' : settings.sharedWxs
+    ? '{modules:wxsModuleDefinitions,scopes:' + literal(wxsBundle.scopes) + '}'
+    : literal(wxsBundle);
   const definitions=[];for(const doc of loaded.all)for(const [name,node]of doc.definitions)definitions.push(literal(doc.file+'#'+name)+':['+list(node.children)+']');
   const tables=loaded.all.map(doc=>{const names=new Map();for(const imported of doc.imports)for(const name of imported.definitions.keys())names.set(name,imported.file+'#'+name);for(const name of doc.definitions.keys())names.set(name,doc.file+'#'+name);return literal(doc.file)+':{'+[...names].map(([name,key])=>'['+literal(name)+']:definitions['+literal(key)+']').join(',')+'}';});
-  return 'function(lookup,read,string,createWxs){'+(loaded.wxs.has()?'const wxs=createWxs('+literal(loaded.wxs.bundle())+');':'')+'const definitions={'+definitions.join(',')+'},tables={'+tables.join(',')+'};const nodes=['+list(loaded.entry?.nodes||[])+'];nodes.templates=tables;'+(loaded.wxs.has()?'nodes.wxs=wxs;':'')+'return nodes;}';
+  return 'function(lookup,read,string,createWxs){'+(wxsExpression?'const wxs=createWxs('+wxsExpression+');':'')+'const definitions={'+definitions.join(',')+'},tables={'+tables.join(',')+'};const nodes=['+list(loaded.entry?.nodes||[])+'];nodes.templates=tables;'+(loaded.wxs.has()?'nodes.wxs=wxs;':'')+'return nodes;}';
 }
 return {compile, parse, documents, tags, literal};
 }
