@@ -1,4 +1,4 @@
-// Generated from component-backend/index.d.ts; SHA-256 7dc538690102a9ca1b40e9b8016e4c9a8d5c6d04391702196c02151d05a85e64
+// Generated from component-backend/index.d.ts; SHA-256 a3718eb48ef3c7c7cd5080b33fcba80021b1a104347083d36cfc66337705ca92
 // Regenerate with npm run types:component-ports
 /** Platform-neutral protocol data; validated and copied at runtime. */
 export type Dictionary = Record<string, unknown>;
@@ -52,11 +52,19 @@ export interface ProtocolReceiver {
   event(nodeId: string, key: string, input?: Dictionary): boolean;
   inspect(): ProtocolInspection;
 }
+export interface ViewDataDelta {
+  set: Dictionary;
+  remove: string[];
+  arrays?: Record<string, [start: number, deleteCount: number, items: unknown[]]>;
+}
 export interface ViewProtocol {
   readonly version: 1;
   readonly protocol: string;
-  readonly limits: {readonly dataCharacters: number; readonly packetCharacters: number; readonly eventCharacters: number; readonly nodes: number; readonly pending: number; readonly timeout: number};
+  readonly limits: {readonly dataCharacters: number; readonly stateCharacters: number; readonly packetCharacters: number; readonly eventCharacters: number; readonly nodes: number; readonly pending: number; readonly timeout: number};
   snapshot<T>(value: T, maximum?: number): T;
+  state<T extends Dictionary>(value: T): T;
+  diff(previous: Dictionary, next: Dictionary): ViewDataDelta;
+  applyDelta(previous: Dictionary, delta: ViewDataDelta): Dictionary;
   inputResult(value: unknown): string | {value: string; cursor?: number} | undefined;
   connect(options: ProtocolOptions): {logic: ProtocolLogic; receiver: ProtocolReceiver};
   createLogic(options: Omit<ProtocolOptions, 'render'> & {render?: ProtocolOptions['render']; send(packet: Dictionary): void}): ProtocolLogic;

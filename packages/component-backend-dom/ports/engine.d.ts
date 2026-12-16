@@ -1,4 +1,4 @@
-// Generated from component-engine/index.d.ts; SHA-256 7537bf8b89f1099328186fdec203839a208ec8306725faa3f224f662cbb78062
+// Generated from component-engine/index.d.ts; SHA-256 9c2da9c0dfe1f3de429918aef5a6615a7cdbe67e3af80edee76d86f19a8326fe
 // Regenerate with npm run types:component-ports
 export type JsonValue = null | boolean | number | string | JsonValue[] | {[key: string]: JsonValue};
 export type Data = Record<string, JsonValue>;
@@ -113,6 +113,7 @@ export function createComponentSelector(error?: (message: string) => Error): Com
 /** Supply a validated JSON codec; the engine has no dependency on a transport. */
 export interface InstancePortCodec {
   snapshot<T>(value: T): T;
+  state<T extends Dictionary>(value: T): T;
   inputResult(value: unknown): string | {value: string; cursor?: number} | undefined;
   readonly limits: {readonly nodes: number};
 }

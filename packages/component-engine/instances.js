@@ -146,7 +146,7 @@ if(!plain(message)||message.version!==1||!token(message.ownerId)||typeof message
     if(!['describe','data'].includes(message.method)&&!plain(value))fail('INVALID_ARGUMENT','实例端口需要参数对象');
     switch(message.method){
       case 'describe':return descriptor(owner);
-      case 'data':return owner.kind==='component'?copy(owner.controller.snapshot()):copy(owner.page.data);
+      case 'data':return owner.kind==='component'?copy(owner.controller.snapshot()):protocol.state(owner.page.data);
       case 'event':return invoke(owner,value);
       case 'callback.cancel':{if(!Array.isArray(value.ids))fail('INVALID_ARGUMENT','回调列表无效');for(const id of value.ids)owner.callbacks.delete(id);return {};}
       case 'callback':{const fn=owner.callbacks.get(value.id);if(!fn)fail('INSTANCE_CALLBACK','视图提交回调已失效');owner.callbacks.delete(value.id);timers.run(instance(owner),()=>fn.call(instance(owner)));return {};}

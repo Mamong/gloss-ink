@@ -111,6 +111,7 @@ export function createComponentSelector(error?: (message: string) => Error): Com
 /** Supply a validated JSON codec; the engine has no dependency on a transport. */
 export interface InstancePortCodec {
   snapshot<T>(value: T): T;
+  state<T extends Dictionary>(value: T): T;
   inputResult(value: unknown): string | {value: string; cursor?: number} | undefined;
   readonly limits: {readonly nodes: number};
 }

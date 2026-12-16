@@ -334,18 +334,39 @@ function createDomBackend(environment) {
     }
   }
   function moved(){return drive((function*(){for(const node of previous)yield* notifyMoved(node);})());}
+  function* patchChild(node, previous, logicalParent) {
+    node.logicalParent = logicalParent;
+    if (previous) {
+      node.projectedParent = previous.projectedParent;
+      node.element = previous.element;
+      node.viewNodeId = previous.viewNodeId;
+    } else {
+      node.viewNodeId = node.tag === '#text' ? undefined : port.receiver.node();
+      node.element = create(node);
+    }
+    if (node.viewNodeId) viewElements.set(node.viewNodeId, node.element);
+    yield* patch(node.element, previous || null, node);
+  }
   function* patchChildren(parent, old, next,logicalParent=null) {
     const plan=reconciler.plan(old,next),removed=new Set(plan.removeFirst);
+    const prepared = new Set();
+    if (environment.remote && plan.removeFirst.length && !parent.projection) {
+      // Keep the old branch visible while its detached replacement waits for Worker components.
+      const firstCommit = childCommits.length;
+      for (const {node, previous: candidate} of plan.entries) {
+        if (candidate) continue;
+        yield* patchChild(node, null, logicalParent);
+        prepared.add(node);
+      }
+      if (childCommits.length > firstCommit) yield Promise.all(childCommits.slice(firstCommit));
+    }
     // Remove obsolete siblings before moving surviving nodes, preserving native click activation.
     for(const node of plan.removeFirst){yield* drop(node);node.element.remove();}
     let cursor=componentTools?parent.childNodes[0]||null:null;
     const projectedOrder=parent.projection?old.filter(node=>!removed.has(node)).map(node=>node.element):null;
     for (let index = 0; index < next.length; index++) {
       const {node,previous:candidate}=plan.entries[index],match=!!candidate;
-      node.logicalParent=logicalParent;
-      if (match) { node.projectedParent=candidate.projectedParent;node.element = candidate.element;node.viewNodeId=candidate.viewNodeId; } else {node.viewNodeId=node.tag==='#text'?undefined:port.receiver.node();node.element=create(node);}
-      if(node.viewNodeId)viewElements.set(node.viewNodeId,node.element);
-      yield* patch(node.element, match ? candidate : null, node);
+      if (!prepared.has(node)) yield* patchChild(node, candidate, logicalParent);
       let moved=false;
       if(node.tag==='keyboard-accessory'){if(!match)parent.append(node.element);}
       else if(logicalParent?.tag==='editor'&&node.tag==='editor-portal'){if(!match)parent.append(node.element);}
