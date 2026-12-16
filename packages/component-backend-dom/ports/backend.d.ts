@@ -1,4 +1,4 @@
-// Generated from component-backend/index.d.ts; SHA-256 5b548742cc7b81cb214a6dc6c430ac8349d3bd8535622a98362b8ad30ceaa8c1
+// Generated from component-backend/index.d.ts; SHA-256 7dc538690102a9ca1b40e9b8016e4c9a8d5c6d04391702196c02151d05a85e64
 // Regenerate with npm run types:component-ports
 /** Platform-neutral protocol data; validated and copied at runtime. */
 export type Dictionary = Record<string, unknown>;
@@ -19,6 +19,7 @@ export interface ProtocolOptions {
   visible?: boolean;
   setTimeout?: ScheduleTimeout;
   clearTimeout?: CancelTimeout;
+  now?: () => number;
   render(value: Dictionary, forced: string[], settings: {reset: boolean; revision: number}): void | PromiseLike<unknown>;
   result?(nodeId: string, value: string | {value: string; cursor?: number}): void;
   visibility?(visible: boolean): void;
@@ -30,6 +31,8 @@ export interface ProtocolInspection {id: string; revision: number; closed: boole
 export interface ProtocolLogic {
   readonly id: string;
   receive(packet: unknown): boolean;
+  /** Renew the idle deadline of the current, actively progressing commit. */
+  renderProgress(revision: number): void;
   isBroken(): boolean;
   create(): Receipt;
   update(data: Dictionary, forced?: string[]): Receipt;

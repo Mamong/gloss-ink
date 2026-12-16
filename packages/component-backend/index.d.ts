@@ -17,6 +17,7 @@ export interface ProtocolOptions {
   visible?: boolean;
   setTimeout?: ScheduleTimeout;
   clearTimeout?: CancelTimeout;
+  now?: () => number;
   render(value: Dictionary, forced: string[], settings: {reset: boolean; revision: number}): void | PromiseLike<unknown>;
   result?(nodeId: string, value: string | {value: string; cursor?: number}): void;
   visibility?(visible: boolean): void;
@@ -28,6 +29,8 @@ export interface ProtocolInspection {id: string; revision: number; closed: boole
 export interface ProtocolLogic {
   readonly id: string;
   receive(packet: unknown): boolean;
+  /** Renew the idle deadline of the current, actively progressing commit. */
+  renderProgress(revision: number): void;
   isBroken(): boolean;
   create(): Receipt;
   update(data: Dictionary, forced?: string[]): Receipt;

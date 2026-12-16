@@ -60,6 +60,7 @@ function createViewProtocol() {
     if (!token(options.id)) throw error('VIEW_PROTOCOL','视图 ID 无效');
     const pending = new Map(), nodes = new Map();
     const later = options.setTimeout || setTimeout, clear = options.clearTimeout || clearTimeout;
+    const now = options.now || (() => globalThis.performance?.now() ?? Date.now());
     let current = data(options.data || {}), revision = 0, closed = false, visible = !!options.visible, lastEvent = 0, broken = false, bindingFloor = 1;
     function post(value) { options.send(snapshot({...value,protocol,viewId:options.id})); }
     function commit(type, extra) {
@@ -67,9 +68,15 @@ function createViewProtocol() {
       if (pending.size >= limits.pending) throw error('VIEW_LIMIT','视图等待项过多');
       const next = revision + 1, packet = control({...extra,protocol,viewId:options.id,type,revision:next});
       const receipt = deferred(next); revision = next;
-      const timer = later(() => { const item=pending.get(next); if(!item)return;pending.delete(next);clear(timer);broken=true;nodes.clear();receipt.fail(error('VIEW_TIMEOUT','等待视图提交超时')); },limits.timeout);
-      pending.set(next,{receipt,timer});
-      try { options.send(snapshot(packet)); } catch (failure) { clear(timer);pending.delete(next);broken=true;nodes.clear();receipt.fail(failure); }
+      const started = now();
+      const item = {receipt, lastProgress: started, deadline: started + limits.timeout * 4};
+      item.expire = () => {
+        if (!pending.delete(next)) return;
+        broken=true;nodes.clear();receipt.fail(error('VIEW_TIMEOUT','等待视图提交超时'));
+      };
+      item.timer = later(item.expire, limits.timeout);
+      pending.set(next,item);
+      try { options.send(snapshot(packet)); } catch (failure) { clear(item.timer);pending.delete(next);broken=true;nodes.clear();receipt.fail(failure); }
       return receipt;
     }
     function receive(input) {
@@ -109,7 +116,17 @@ function createViewProtocol() {
       if(result&&typeof result.then==='function')Promise.resolve(result).then(value=>finish(value),failure=>finish(undefined,failure));else finish(result);
       return true;
     }
-    return Object.freeze({id:options.id,receive,isBroken:()=>broken,
+    function renderProgress(activeRevision) {
+      const item = pending.get(activeRevision);
+      if (!item || broken) return;
+      const time = now(), remaining = item.deadline - time;
+      const sinceProgress = time - item.lastProgress;
+      if (remaining <= 0 || sinceProgress >= limits.timeout || sinceProgress < limits.timeout / 10) return;
+      item.lastProgress = time;
+      clear(item.timer);
+      item.timer = later(item.expire, Math.min(limits.timeout, remaining));
+    }
+    return Object.freeze({id:options.id,receive,renderProgress,isBroken:()=>broken,
       create(){return commit('create',{route:options.route,kind:options.kind||'page',...(options.parentId?{parentId:options.parentId}:{}),data:current,visible});},
       update(value,forced=[]){const next=data(value),set=Object.create(null),remove=Object.keys(current).filter(key=>!Object.hasOwn(next,key));for(const key of Object.keys(next))if(!Object.hasOwn(current,key)||JSON.stringify(current[key])!==JSON.stringify(next[key]))set[key]=next[key];const receipt=commit('update',{set,remove,forced:[...new Set(forced)]});current=next;return receipt;},
       reset(value=current){const next=data(value);for(const item of pending.values()){clear(item.timer);item.receipt.fail(error('VIEW_RESET','视图重同步取代旧提交'));}pending.clear();bindingFloor=revision+1;broken=false;nodes.clear();const receipt=commit('reset',{route:options.route,kind:options.kind||'page',...(options.parentId?{parentId:options.parentId}:{}),visible,data:next,forced:Object.keys(next)});current=next;return receipt;},

@@ -80,6 +80,7 @@ function createDomBackend(environment) {
   const queryTools=config.selectorQuery();
   const components = new Map(), pendingRoots = new Set(), viewElements = new Map();
   let renderRoots = new Set(), renderedData = {}, childCommits = [], incompleteTree = [];
+  let activeRenderRevision;
   let desiredVisibility=!!placement?.visible;
   let externalClasses = {}, inheritedRules = {},projectedNodes=[],slotNodes=new Map();
   const request=(method,value)=>instances.request({version:1,ownerId:instanceId,method,...(value===undefined?{}:{value})});
@@ -178,18 +179,26 @@ function createDomBackend(environment) {
     render(value,forced,settings){
       renderedData=value;renderRoots=new Set(forced);
       return drive((function*(){
-        if(settings.reset){
-          yield* dropRenderTrees(true);
-          pendingRelationMoves=[];
+        activeRenderRevision = settings.revision;
+        try {
+          if(settings.reset){
+            yield* dropRenderTrees(true);
+            pendingRelationMoves=[];
+          }
+          const result = yield* renderDOM();
+          return result?.then ? yield result : result;
+        } finally {
+          activeRenderRevision = undefined;
         }
-        return yield* renderDOM();
       })());
     },
     result(nodeId,value){const element=viewElements.get(nodeId);if(element?.isConnected)textInputs.result(element,value);},
     invoke:(binding,event)=>request('event',{binding,event}),
     onError(error){throw error;}
   });
-  instances.connect(instanceId,{query,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),mount:()=>mount,
+  instances.connect(instanceId,{query,renderProgress(){
+      if (activeRenderRevision !== undefined) port.logic.renderProgress(activeRenderRevision);
+    },camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),mount:()=>mount,
     render:()=>render(),markChanges:value=>markChanges(value),destroy:()=>destroy(),
     dispatch(value){const element=viewElements.get(value.nodeId);if(!element||disposed)return;eventTools.route(elements.get(element),value.name,value.detail,value.settings);}
   });
