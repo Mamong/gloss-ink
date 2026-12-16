@@ -46,8 +46,24 @@ fs.mkdirSync(output,{recursive:true});
    await check('Shadow DOM default/apply-shared/shared fixtures retain boundaries',async()=>{
     const shared=compiler.owned('.shared{color:red}','shared');await render(shared,'<section id="root"></section>');const values=await page.evaluate(css=>{const result={};for(const mode of ['isolated','apply-shared','shared']){const host=document.createElement('div'),shadow=host.attachShadow({mode:'open'});document.body.append(host);const style=document.createElement('style');style.textContent=mode==='isolated'?'.shared{color:blue}':css;const child=document.createElement('span');child.className='shared';child.dataset.weappOwner=mode==='isolated'?'own':'shared';shadow.append(style,child);result[mode]=getComputedStyle(child).color;}return result;},shared);assert.deepEqual(values,{isolated:'rgb(0, 0, 255)','apply-shared':'rgb(255, 0, 0)',shared:'rgb(255, 0, 0)'});
    });
-   await check('Base button width beats a lone custom class without suppressing its height',async()=>{
-    const base=fs.readFileSync(path.join(source.root,'builtin-components/styles.css'),'utf8');await render(base+compile('.custom{width:100%;height:44px;line-height:44px}','[data-weapp-route="a"]'),'<section class="weapp-page" data-weapp-route="a"><button class="weapp-button custom" id="a">自定义按钮</button></section>');assert.equal((await style('#a')).width,'184px');assert.equal((await style('#a')).height,'44px');await page.screenshot({path:path.join(output,source.name+'-button.png')});
+   await check('Page and component classes can override default button width', async () => {
+    const base = fs.readFileSync(path.join(source.root, 'builtin-components/styles.css'), 'utf8');
+    const pageStyle = compile('.custom{width:100%;height:44px}', '[data-weapp-route="a"]');
+    const componentStyle = compiler.owned('.panel-close{width:44px;height:44px;padding:0}', 'panel');
+    await render(base + pageStyle + componentStyle, `
+     <section class="weapp-page" data-weapp-route="a">
+      <button class="weapp-button panel-close" data-weapp-owner="panel" id="close">×</button>
+      <button class="weapp-button panel-close" data-weapp-owner="other" id="other">Default</button>
+      <button class="weapp-button custom" id="full">Custom</button>
+      <button class="weapp-button" data-weapp-size="mini" id="mini">Mini</button>
+     </section>`);
+    const [close, other, full, mini] = await Promise.all(['#close', '#other', '#full', '#mini'].map(id => style(id)));
+    assert.deepEqual([close.width, close.height], ['44px', '44px']);
+    assert.equal(other.width, '184px');
+    assert.deepEqual([full.width, full.height], ['390px', '44px']);
+    assert.equal(mini.height, '32px');
+    assert.ok(parseFloat(mini.width) < 184);
+    await page.screenshot({path:path.join(output, source.name + '-button.png')});
    });
    run.diagnostics=diagnostics;run.passed=run.cases.every(c=>c.passed);report.runs.push(run);
   }

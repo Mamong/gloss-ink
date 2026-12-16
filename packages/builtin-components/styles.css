@@ -5,7 +5,6 @@ body { font-size: 16px; }
 .weapp-view, .weapp-scroll-view, .weapp-match-media, .weapp-block { display: block; }
 .weapp-text { white-space: normal; user-select: none; }
 .weapp-button { display:block;box-sizing:border-box;width:184px;max-width:100%;padding:8px 24px;margin:0 auto;border:0;border-radius:4px;background:#f8f8f8;color:#000;font:inherit;font-size:17px;font-weight:700;line-height:1.411764705882353;text-align:center;white-space:normal;cursor:pointer; }
-.weapp-button:not([data-weapp-size="mini"]) { width:184px; }
 .weapp-button[data-weapp-type="primary"] { background:#07c160;color:#fff; }
 .weapp-button[data-weapp-type="warn"] { background:#f2f2f2;color:#fa5151; }
 .weapp-button[data-weapp-loading="true"][data-weapp-type="primary"] { background:#06ad56; }
