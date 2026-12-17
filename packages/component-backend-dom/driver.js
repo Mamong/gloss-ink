@@ -97,6 +97,7 @@ function createDomBackend(environment) {
   const pickerControls=config.pickerRuntime?.(root,{regionData:config.regionData,Error:ErrorType,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,report:error=>{if(typeof root.reportError==='function')root.reportError(error);else root.setTimeout(()=>{throw error;},0);}});
   const forms = config.formRuntime(root, ErrorType, {picker:pickerControls,changed:()=>textInputs.flush(),scope: ++formScope, mount, live: () => !disposed, node: element => elements.get(element), component:element=>{const component=components.get(element);return component?request('field.read',{id:component.instanceId}):null;},resetField:(id,value)=>request('field.reset',{id,value})});
   let previous = [], scheduled = false, disposed = false, callbacks = [], scroll = [0, 0], dirty = false;
+  let acknowledgedData;
   const a11y=accessibility?.scope({live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),activate(element,event){const node=elements.get(element);if(node&&interactions.live(node))eventTools.route(node,'tap',{}, {bubbles:true,composed:true,capturePhase:true},event);}});
   const remoteImages=new Map();
   const virtualLists=config.virtualList?.(root,{invalidate:()=>{if(!disposed)schedule();}});
@@ -280,7 +281,9 @@ function createDomBackend(environment) {
       record.view.setExternal(classes, rules);
       record.identity = next.identity;
       yield* patchChildren(record.parking,old?.children||[],next.children,next);record.view.project(next.children);
-      const receipt=record.view.render();if(metrics)metrics.componentRenders=(metrics.componentRenders||0)+1;if(receipt&&!receipt.settled)childCommits.push(receipt.done);
+      // Projection and external styles can change the child tree independently of its data.
+      const reuse = !old?.children?.length && !next.children.length && !record.externalClasses.length;
+      const receipt=record.view.render(reuse);if(metrics)metrics.componentRenders=(metrics.componentRenders||0)+1;if(receipt&&!receipt.settled)childCommits.push(receipt.done);
       return;
     }
     if(next.tag==='slot'){
@@ -405,10 +408,12 @@ function createDomBackend(environment) {
     if(childCommits.length)return Promise.all(childCommits).then(()=>virtualLists?.flush());
     virtualLists?.flush();
   }
-  function render(){
+  function render(reuse = false){
     if(disposed)return;
-    const forced=[...pendingRoots];pendingRoots.clear();dirty=false;
     const data=request('data');
+    const dataKey=environment.remote ? JSON.stringify(data) : undefined;
+    if (reuse && dataKey !== undefined && dataKey === acknowledgedData && isIdle()) return;
+    const forced=[...pendingRoots];pendingRoots.clear();dirty=false;
     const commit=()=>port.logic.isBroken()?port.logic.reset(data):port.logic.update(data,forced);
     let receipt=commit();
     if(receipt.error?.code==='VIEW_REVISION')receipt=commit();
@@ -423,6 +428,7 @@ function createDomBackend(environment) {
       done.catch(()=>{});
       receipt={get revision(){return attempt.revision;},get settled(){return settled;},get error(){return error;},done};
     }
+    if (environment.remote) receipt.done.then(() => { acknowledgedData = dataKey; }, () => { acknowledgedData = undefined; });
     trackCommit?.(receipt.done);
     if(receipt.error)throw receipt.error;
     injectAfterCommit(receipt);
@@ -481,8 +487,12 @@ function createDomBackend(environment) {
     return tools.measure(root,mount,operations,value=>{const parts=selector.parse(value);return [...nodes.values()].filter(node=>!node.element.virtualRange&&selector.matchesNode(node,parts,nodes)).map(node=>node.element);},element=>{const attrs=elements.get(element)?.attrs||{},dataset={};for(const[key,value]of Object.entries(attrs))if(key.startsWith('data-')&&value!==undefined)dataset[key.slice(5).replace(/-([a-z])/g,(_match,char)=>char.toUpperCase())]=JSON.stringify(value);return{dataset};},viewport,{imageSource:canvasImageSource,contextMarker:environment.remote,...(environment.remote?{editorMarker:element=>({__nowEditorContext:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId}})}:{}),...(environment.remote?{nodeMarker:element=>({__nowCanvasNode:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId,width:Number((element.weappCanvas||element).width)||300,height:Number((element.weappCanvas||element).height)||150}})}:{})});
   }
   refreshSharedStyles();
-  const api={refreshSharedStyles,refreshCamera,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),isIdle:()=>!disposed&&!dirty&&!scheduled&&!port.logic.isBroken()&&!port.logic.inspect().pending&&[...components.values()].every(record=>record.view.isIdle()),editor:(nodeId,method,value)=>editorControls.execute(nodeId,method,value),canvasNode:nodeId=>{const found=viewElements.get(nodeId),element=found?.weappCanvas||found;if(disposed||!element||String(element.tagName).toUpperCase()!=='CANVAS')throw new ErrorType('画布节点已销毁',{code:'PAGE_UNLOADED'});return element;},back:()=>layerControls?.back()||false,project,query,render,schedule,pageLifetime,markChanges,setExternal,visibility,refreshControls,moved,
-    show(){mount.hidden=false;visibility(true);const receipt=render();pageLifetime('show');if(root.scrollTo)root.scrollTo(scroll[0],scroll[1]);return receipt;},
+  function isIdle() {
+    return !disposed && !dirty && !scheduled && !port.logic.isBroken() && !port.logic.inspect().pending &&
+      [...components.values()].every(record => record.confirmedConnected === record.element.isConnected && record.view.isIdle());
+  }
+  const api={refreshSharedStyles,refreshCamera,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),isIdle,editor:(nodeId,method,value)=>editorControls.execute(nodeId,method,value),canvasNode:nodeId=>{const found=viewElements.get(nodeId),element=found?.weappCanvas||found;if(disposed||!element||String(element.tagName).toUpperCase()!=='CANVAS')throw new ErrorType('画布节点已销毁',{code:'PAGE_UNLOADED'});return element;},back:()=>layerControls?.back()||false,project,query,render,schedule,pageLifetime,markChanges,setExternal,visibility,refreshControls,moved,
+    show(reuse){mount.hidden=false;visibility(true);const receipt=render(reuse);pageLifetime('show');if(root.scrollTo)root.scrollTo(scroll[0],scroll[1]);return receipt;},
     hide(){visibility(false);pageLifetime('hide');scroll=[root.scrollX||0,root.scrollY||0];},
     destroy
   };
