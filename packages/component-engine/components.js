@@ -4,13 +4,11 @@ const createViewConnection = require('./view-connection');
 const createBehaviorEngine = require('./behaviors');
 
 function createComponentEngine({execution: timers = {run: (_owner, callback) => callback(), dispose() {}}} = {}) {
-  let count = 0;
   const {clone, patch, pathParts, error, forbidden} = createDataTools();
   const behaviorEngine = createBehaviorEngine(clone, error);
   function create(definition, source, connection, attrs, metadata, dispatch, notify) {
     definition = behaviorEngine.normalize(definition);
     const behavior = behaviorEngine.metadata(definition);
-    if (count >= 1000) throw error('同时存在的组件超过 1000 个');
     if (!definition || typeof definition !== 'object' || Array.isArray(definition)) throw error('Component 需要配置对象');
     const allowed = ['properties','data','methods','lifetimes','created','attached','ready','moved','detached','export','observers','pageLifetimes','options','externalClasses','relations'];
     if (Object.keys(definition).some(key => !allowed.includes(key))) throw error('组件包含未支持的配置');
@@ -115,12 +113,11 @@ function createComponentEngine({execution: timers = {run: (_owner, callback) => 
         !Object.hasOwn(bindings, name) || JSON.stringify(value) !== JSON.stringify(bindings[name]))));
     }
     properties(attrs, metadata);
-    count++;
     return {instance, properties, relations,exported(){if(!behavior.componentExport||!definition.export)return instance;const value=timers.run(instance,()=>definition.export.call(instance));if(value?.then)throw error('组件export必须同步返回');return value===undefined?instance:value;},move(){if(attached&&!disposed)lifecycle('moved');}, options:{virtualHost:definition.options?.virtualHost===true,styleIsolation:definition.options?.styleIsolation||(definition.options?.addGlobalClass?'apply-shared':'isolated')}, formField: behavior.formField, externalClasses: definition.externalClasses || [], snapshot() { return clone(renderData); }, recoveryState, restore(value) { const data = clone(value); if (!data || typeof data !== 'object' || Array.isArray(data)) throw error('组件快照无效'); for (const name of Object.keys(schema)) if (!pure(name) && !Object.hasOwn(data, name)) data[name] = clone(bindings[name]); const privateData={};for(const [key,value]of Object.entries(instance.data)){if(pure(key)){privateData[key]=value;continue;}try{clone(value);}catch(_){privateData[key]=value;}}renderData=clone(data);instance.data={...data,...privateData};for (const name of Object.keys(schema)) { if (Object.hasOwn(data, name)) instance.properties[name] = clone(data[name]); else instance.data[name] = clone(instance.properties[name]); } view.render(); }, setView(value) { view = createViewConnection(value); }, attach() { if (attached || disposed || !connection.attached()) return; attached = true; lifecycle('attached');connection.linked?.();const receipt=view.render();const ready=()=>{if(!disposed)lifecycle('ready');};if(receipt&&!receipt.settled)receipt.done.then(ready,error=>{if(!disposed)throw error;});else ready(); return receipt; },
       pageLifetime(name, value) { if (disposed) return; const callback = definition.pageLifetimes?.[name]; if (callback) timers.run(instance, () => callback.call(instance, value)); view?.pageLifetime(name, value); },
       destroy() {
         if (disposed) return;
-        disposed = true; count--; callbacks = [];
+        disposed = true; callbacks = [];
         timers.dispose(instance);
         view?.destroy();
         if (!attached) return;
