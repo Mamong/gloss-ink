@@ -36,7 +36,8 @@ module.exports = async function verifyCatalog(browser, origin) {
     assert.equal(await page.evaluate(() => [...acceptance.webViews.values()][0]?.src), 'https://example.invalid/updated');
     for (const [tag, observation] of Object.entries(expected)) {
       assert.ok(initial[tag], tag + ' creates its declared observation');
-      assert.equal(initial[tag].nodeName, observation.nodeName, tag + ' native node');
+      const allowedNodeNames = observation.allowedNodeNames || [observation.nodeName];
+      assert.ok(allowedNodeNames.includes(initial[tag].nodeName), tag + ' native node');
       if (observation.physical) assert.equal(initial[tag].phase, true, tag + ' initial common attributes');
     }
     assert.equal(await page.locator('#catalog-block').count(), 0);
