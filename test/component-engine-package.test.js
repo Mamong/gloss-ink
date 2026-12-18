@@ -73,7 +73,7 @@ test('standalone component declarations compile with no DOM or SDK types',t=>{
 const engine=createComponentEngine();
 const component=engine.create({data:{value:1}},'counter',{attached:()=>false},{},{},()=>{},()=>{});
 component.instance.setData({value:2});component.destroy();
-const codec:InstancePortCodec={snapshot:<T>(value:T):T=>JSON.parse(JSON.stringify(value)),inputResult:()=>undefined,limits:{nodes:12000}};
+const codec:InstancePortCodec={snapshot:<T>(value:T):T=>JSON.parse(JSON.stringify(value)),state:<T extends Record<string,unknown>>(value:T):T=>value,inputResult:()=>undefined,limits:{nodes:12000}};
 const registry=createInstanceRegistry({engine,port:codec,usingComponents:{page:{counter:'counter'}},resolveComponent:()=>({})});
 const page=registry.registerPage({data:{},change(){}},'page');registry.destroy(page.id);
 const error:Error=new ComponentError('failed',{code:'INVALID_ARGUMENT'});

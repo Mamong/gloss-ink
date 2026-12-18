@@ -4,7 +4,7 @@ const createViewConnection = require('./view-connection');
 const createBehaviorEngine = require('./behaviors');
 
 function createComponentEngine({execution: timers = {run: (_owner, callback) => callback(), dispose() {}}} = {}) {
-  const {clone, patch, pathParts, error, forbidden} = createDataTools();
+  const {clone, cloneDataPatch, patch, pathParts, error, forbidden} = createDataTools();
   const behaviorEngine = createBehaviorEngine(clone, error);
   function create(definition, source, connection, attrs, metadata, dispatch, notify) {
     definition = behaviorEngine.normalize(definition);
@@ -69,11 +69,15 @@ function createComponentEngine({execution: timers = {run: (_owner, callback) => 
     instance.setData = function (changes, callback) {
       if (disposed && !detaching) throw error('组件已销毁', 'PAGE_UNLOADED');
       if (callback !== undefined && typeof callback !== 'function') throw error('setData callback 必须为函数');
-      const values=clone(changes),visibleChanges=Object.fromEntries(Object.entries(values).filter(([key])=>!pure(pathParts(key)[0]))),next=patch(renderData,visibleChanges),previous=clone(instance.properties);patch({},Object.fromEntries(Object.entries(values).filter(([key])=>pure(pathParts(key)[0]))));
+      if (!changes || typeof changes !== 'object' || Array.isArray(changes)) throw error('setData 需要 JSON 对象');
+      const values = cloneDataPatch(changes);
+      const visibleChanges = Object.fromEntries(Object.entries(values).filter(([key]) => !pure(pathParts(key)[0])));
+      const next = patch(renderData, visibleChanges), previous = clone(instance.properties);
+      patch({}, Object.fromEntries(Object.entries(values).filter(([key]) => pure(pathParts(key)[0]))));
       for(const [key,value]of Object.entries(values)){const parts=pathParts(key);let target=instance.data;for(let index=0;index<parts.length-1;index++){const name=parts[index];if(!target[name]||typeof target[name]!=='object')target[name]=/^\d+$/.test(parts[index+1])?[]:{};target=target[name];}target[parts.at(-1)]=value;}
       renderData=next;for(const name of Object.keys(schema))instance.properties[name]=clone(instance.data[name]);
       if (detaching) return;
-      notify(); view?.markChanges(visibleChanges); schedule(callback); observers(Object.keys(changes), previous);
+      notify(); view?.markChanges(visibleChanges); schedule(callback); observers(Object.keys(values), previous);
     };
     instance.triggerEvent = function (name, detail = {}, settings = {}) {
       if (disposed) throw error('组件已销毁', 'PAGE_UNLOADED');

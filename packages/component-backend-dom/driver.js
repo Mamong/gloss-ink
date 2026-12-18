@@ -30,6 +30,21 @@ function createDomBackend(environment) {
     if(!lazyObserver)lazyObserver=new root.IntersectionObserver(entries=>{for(const entry of entries){const image=lazyImages.get(entry.target);if(!image||!entry.isIntersecting||image.ready)continue;image.ready=true;lazyObserver.unobserve(entry.target);image.render();}},{rootMargin:'200px'});
     lazyImages.set(element,{source,ready:false,render:ready});lazyObserver.observe(element);return true;
   }
+  // Compiled templates use stateless readers. Keep immutable WXS modules warm per
+  // factory, within this backend only (including across component remounts).
+  const wxsTemplates = new WeakMap();
+  const string = value => value === null || value === undefined ? '' : String(value);
+  function read(value, key) { return value !== null && value !== undefined && Object.hasOwn(Object(value), key) ? Object(value)[key] : undefined; }
+  function lookup(scope, key) { for (; scope; scope = Object.getPrototypeOf(scope)) if (Object.hasOwn(scope, key)) return scope[key]; }
+  function templateFor(route) {
+    const factory = config.templates[route];
+    let template = wxsTemplates.get(factory);
+    if (!template) {
+      template = factory(lookup, read, string, config.wxsRuntime);
+      if (template.wxs) wxsTemplates.set(factory, template);
+    }
+    return template;
+  }
   function createView(instanceId, route, placement) {
   const document = root.document, mount = placement?.mount || document.createElement('section');
   if (!placement) {
@@ -101,9 +116,6 @@ function createDomBackend(environment) {
   const a11y=accessibility?.scope({live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),activate(element,event){const node=elements.get(element);if(node&&interactions.live(node))eventTools.route(node,'tap',{}, {bubbles:true,composed:true,capturePhase:true},event);}});
   const remoteImages=new Map();
   const virtualLists=config.virtualList?.(root,{invalidate:()=>{if(!disposed)schedule();}});
-  const string = value => value === null || value === undefined ? '' : String(value);
-  function read(value, key) { return value !== null && value !== undefined && Object.hasOwn(Object(value), key) ? Object(value)[key] : undefined; }
-  function lookup(scope, key) { for (; scope; scope = Object.getPrototypeOf(scope)) if (Object.hasOwn(scope, key)) return scope[key]; }
   const backToTop=config.backToTop?.(root);
   const nativeControls=config.nativeComponents?.(root,{backToTop,Error:ErrorType,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,asset,find:id=>[...viewElements.values()].find(element=>!element.virtualRange&&(element.id===id||element.getAttribute?.('id')===id)),imageStatus:url=>{const entry=remoteImages.get(url);if(!entry)return{pending:true};if(entry.error)return{error:entry.error};if(entry.data)return{ready:true};return{pending:true};}});
   const interactiveControls=config.interactiveComponents?.(root,{Error:ErrorType,style,classes:classNames,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative});
@@ -115,7 +127,7 @@ function createDomBackend(environment) {
   const projection=config.projectionPlanner();
   const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,activateButton:eventTools.activateButton,canvasTransfer:environment.canvasTransfer,accessibility,owner:componentTools?(placement?'':config.styleTokens[route]+' ')+instanceId:undefined});
   const attributes=builtins.attributes;
-  const template = config.templates[route](lookup, read, string, config.wxsRuntime);
+  const template = templateFor(route);
   function normalizedPath(path) {
     const output = [];
     for (const part of path.split('/')) { if (!part || part === '.') continue; if (part === '..') { if (!output.length) return null; output.pop(); } else output.push(part); }
@@ -386,7 +398,9 @@ function createDomBackend(environment) {
   }
   function* renderDOM() {
     if (disposed) return;
-    childCommits=[];template.wxs?.reset();
+    childCommits=[];
+    // Reset this render’s WXS budget; evaluation is synchronous before any DOM yield.
+    template.wxs?.reset();
     const evaluated=evaluator.evaluate(renderedData,renderRoots),next=config.componentPlaceholders?placeholderNodes(evaluated.nodes):evaluated.nodes,templateCalls=evaluated.templateCalls;if(metrics){metrics.viewRenders=(metrics.viewRenders||0)+1;metrics.viewNodes=(metrics.viewNodes||0)+next.length;metrics.templateCalls=(metrics.templateCalls||0)+templateCalls;}
     if(placement&&next.some(node=>['page-meta','navigation-bar'].includes(node.tag)))throw new ErrorType('页面配置节点只能用于页面根',{code:'INVALID_ARGUMENT'});
     pageMeta?.validate(next);
