@@ -36,20 +36,22 @@ module.exports = async function verifyCatalog(browser, origin) {
     assert.equal(await page.evaluate(() => [...acceptance.webViews.values()][0]?.src), 'https://example.invalid/updated');
     for (const [tag, observation] of Object.entries(expected)) {
       assert.ok(initial[tag], tag + ' creates its declared observation');
-      assert.equal(initial[tag].nodeName, observation.nodeName, tag + ' native node');
+      const allowedNodeNames = observation.allowedNodeNames || [observation.nodeName];
+      assert.ok(allowedNodeNames.includes(initial[tag].nodeName), tag + ' native node');
       if (observation.physical) assert.equal(initial[tag].phase, true, tag + ' initial common attributes');
     }
     assert.equal(await page.locator('#catalog-block').count(), 0);
     checks.push('all 42 public tags compile and create with explicit physical or structural observations');
     const functional=page.locator('#catalog-functional-page-navigator');
-    await functional.locator('button').click();await page.waitForFunction(()=>acceptance.page.functionalEvent?.outcome==='success');
+    const functionalButton=functional.locator('button, now-weapp-button');
+    await functionalButton.click();await page.waitForFunction(()=>acceptance.page.functionalEvent?.outcome==='success');
     assert.deepEqual(await page.evaluate(()=>acceptance.functionalRequests[0]),{source:'catalog',name:'loginAndGetUserInfo',version:'release',args:{lang:'en'}});
     assert.equal(await page.evaluate(()=>acceptance.page.functionalEvent.detail.proof),'standalone-injected-service');
     await page.evaluate(async()=>{acceptance.page.functionalEvent=null;await acceptance.update({functionalOutcome:'cancel',functionalVersion:'trial',functionalArgs:{lang:'zh_CN'}}).done;});
     await functional.focus();await page.keyboard.press('Enter');await page.waitForFunction(()=>acceptance.page.functionalEvent?.outcome==='cancel');
     assert.equal(await page.evaluate(()=>acceptance.functionalRequests[1].version),'trial');
     await page.evaluate(async()=>{acceptance.page.functionalEvent=null;await acceptance.update({functionalOutcome:'fail'}).done;});
-    await functional.locator('button').click();await page.waitForFunction(()=>acceptance.page.functionalEvent?.outcome==='fail');
+    await functionalButton.click();await page.waitForFunction(()=>acceptance.page.functionalEvent?.outcome==='fail');
     assert.equal(await page.evaluate(()=>acceptance.page.functionalEvent.detail.code),'HOST_UNAVAILABLE');
     await page.locator('#catalog-input').focus();await page.waitForFunction(()=>!!document.querySelector('#catalog-keyboard-accessory'));
     checks.push('functional-page-navigator uses the real controller for mouse and keyboard activation, forwarded arguments and success/cancel/fail service outcomes');

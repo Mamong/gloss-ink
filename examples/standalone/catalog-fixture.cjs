@@ -15,6 +15,11 @@ const nodes = {
 };
 const observations = Object.fromEntries(Object.entries(nodes).map(([tag, nodeName]) =>
   [tag, {selector: '#catalog-' + tag, nodeName, physical: true}]));
+// The browser adapter intentionally uses a form-associated custom element for
+// button when ElementInternals is available. It keeps authored button rules
+// from leaking across the host boundary while retaining native form and
+// keyboard semantics; older browsers use a real <button> fallback.
+observations.button.allowedNodeNames = ['button', 'now-weapp-button'];
 observations.block = {selector: '#catalog-block-child', nodeName: 'span', physical: false};
 observations['match-media'] = {selector: '#catalog-match-child', nodeName: 'span', physical: false};
 let template = `<page-meta id="catalog-page-meta" wx:if="{{catalogEnabled}}" root-font-size="{{fontSize}}px"><navigation-bar id="catalog-navigation-bar" title="Catalog {{phase}}"/></page-meta>

@@ -72,7 +72,17 @@ function createBrowserAttributes(options){
         }
         continue;
       }
-      if (['type', 'size', 'plain', 'loading'].includes(name) && node.tag === 'button') { element.setAttribute('data-weapp-' + name, string(value)); continue; }
+      if (node.tag === 'button' && name === 'size') {
+        if (value == null) {
+          element.removeAttribute('size');
+          element.removeAttribute('data-weapp-size');
+        } else {
+          element.setAttribute('size', string(value));
+          element.setAttribute('data-weapp-size', string(value));
+        }
+        continue;
+      }
+      if (['type', 'plain', 'loading'].includes(name) && node.tag === 'button') { element.setAttribute('data-weapp-' + name, string(value)); continue; }
       if (name === 'type' && node.tag === 'input') { element.type = ['digit', 'idcard'].includes(value) ? 'text' : value || 'text'; if (value === 'digit') element.setAttribute('inputmode', 'decimal'); continue; }
       if (name === 'password') { if (value) element.type = 'password'; else if (old?.password) element.type = string(next.type || 'text'); continue; }
       if (name === 'maxlength' && Number(value) < 0) { element.removeAttribute('maxlength'); continue; }

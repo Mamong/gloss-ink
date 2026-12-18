@@ -43,6 +43,19 @@ for(const [name,load]of [['CommonJS',()=>runtime],['embedded browser expression'
  });
 }
 
+test('detached can synchronously update logic data without work after the view is destroyed',async()=>{
+ const engine=runtime.createComponentEngine(),calls=[];
+ const controller=engine.create({data:{value:1},observers:{value(){calls.push('observer');}},lifetimes:{detached(){
+  this.setData({value:2},()=>calls.push('callback'));
+  assert.equal(this.data.value,2);
+ }}},'counter',{attached:()=>true},{},{},()=>{},()=>calls.push('notify'));
+ controller.setView({render(){calls.push('render');},markChanges(){calls.push('change');},destroy(){calls.push('destroy');}});
+ controller.attach();calls.length=0;
+ controller.destroy();await Promise.resolve();
+ assert.deepEqual(calls,['destroy']);
+ assert.throws(()=>controller.instance.setData({value:3}),{code:'PAGE_UNLOADED'});
+});
+
 test('business return values keep their identity, including promises and thenable objects',()=>{
  const engine=runtime.createComponentEngine();
  const promise=Promise.resolve(1),thenable={then(){}};
@@ -60,7 +73,7 @@ test('standalone component declarations compile with no DOM or SDK types',t=>{
 const engine=createComponentEngine();
 const component=engine.create({data:{value:1}},'counter',{attached:()=>false},{},{},()=>{},()=>{});
 component.instance.setData({value:2});component.destroy();
-const codec:InstancePortCodec={snapshot:<T>(value:T):T=>JSON.parse(JSON.stringify(value)),inputResult:()=>undefined,limits:{nodes:12000}};
+const codec:InstancePortCodec={snapshot:<T>(value:T):T=>JSON.parse(JSON.stringify(value)),state:<T extends Record<string,unknown>>(value:T):T=>value,inputResult:()=>undefined,limits:{nodes:12000}};
 const registry=createInstanceRegistry({engine,port:codec,usingComponents:{page:{counter:'counter'}},resolveComponent:()=>({})});
 const page=registry.registerPage({data:{},change(){}},'page');registry.destroy(page.id);
 const error:Error=new ComponentError('failed',{code:'INVALID_ARGUMENT'});

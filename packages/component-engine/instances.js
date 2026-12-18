@@ -4,6 +4,7 @@ const createComponentSelector = require('./selectors');
 
 function createInstanceRegistry(options) {
   'use strict';
+  const maxComponentDepth = 64;
   const {engine,execution:timers={run:(_owner,callback)=>callback(),dispose(){}},selector=createComponentSelector(),port:protocol,platform={},resolveComponent,usingComponents,metrics}=options;
   const records=new Map(),placements=new Map(),reconnecting=new Map();let sequence=0,nextCallback=0,linking=false;
   const copy=value=>protocol.snapshot(value);
@@ -19,6 +20,9 @@ function createInstanceRegistry(options) {
   function create(parent,value){
     if(!plain(value)||!token(value.nodeId)||typeof value.source!=='string'||!Object.values({...usingComponents[parent.source],...parent.generics}).includes(value.source)||typeof value.key!=='string'||value.key.length>16384||!plain(value.attrs)||!plain(value.dataset))fail('INVALID_ARGUMENT','组件创建参数无效');
     const placement=parent.id+':'+value.nodeId;if(placements.has(placement))fail('INSTANCE_CONFLICT','节点已有组件实例');
+    // Bound recursive component trees without limiting the number of siblings in a list.
+    const depth = (parent.depth || 0) + 1;
+    if (depth > maxComponentDepth) fail('VIEW_LIMIT', '组件嵌套超过 ' + maxComponentDepth + ' 层');
     const attachment=reconnecting.get(parent.pageId);
     if(attachment){
       const existing=[...parent.children].map(id=>records.get(id)).find(item=>item&&!item.closing&&!attachment.claimed.has(item.id)&&item.source===value.source&&item.key===value.key);
@@ -28,7 +32,7 @@ function createInstanceRegistry(options) {
       }
     }
     const generics={},available={...usingComponents[parent.source],...parent.generics};for(const[name,spec]of Object.entries(options.componentGenerics?.[value.source]||{})){const alias=value.attrs['generic:'+name],source=alias===undefined?spec.default:available[alias];if(!source)fail('INVALID_ARGUMENT','缺少有效的组件泛型 '+name);generics[name]=source;}
-    const id='i'+(++sequence),item={id,kind:'component',generics,source:value.source,parentId:parent.id,pageId:parent.pageId,nodeId:value.nodeId,key:value.key,children:new Set(),tree:new Map(),treeRevision:0,connected:false,attached:false,links:new Map(),callbacks:new Map(),closing:false};
+    const id='i'+(++sequence),item={id,kind:'component',depth,generics,source:value.source,parentId:parent.id,pageId:parent.pageId,nodeId:value.nodeId,key:value.key,children:new Set(),tree:new Map(),treeRevision:0,connected:false,attached:false,links:new Map(),callbacks:new Map(),closing:false};
     records.set(id,item);parent.children.add(id);placements.set(placement,id);attachment?.claimed.add(id);
     try{
       item.controller=engine.create(resolveComponent(item.source),item.source,{query:()=>queryId(id),attached:()=>item.connected,linked(){item.attached=true;syncRelations();},relations:key=>(item.links.get(key)||[]).filter(id=>records.has(id)).map(id=>instance(records.get(id)))},value.attrs,value.dataset,
@@ -123,9 +127,9 @@ function createInstanceRegistry(options) {
     });
   }
   function lifetime(owner,name,value){if(!['show','hide','resize'].includes(name))fail('INVALID_ARGUMENT','页面生命周期无效');for(const id of [...owner.children]){const child=records.get(id);if(child&&!child.closing)child.controller.pageLifetime(name,value);}}
-  function snapshot(id){const owner=record(id);return copy([...owner.children].map(id=>{const child=record(id);return {id:child.source,key:child.key,data:child.controller.snapshot(),children:snapshot(id)};}));}
+  function snapshot(id){const owner=record(id);return copy([...owner.children].map(id=>{const child=record(id);return {id:child.source,key:child.key,data:child.controller.recoveryState(),children:snapshot(id)};}));}
   function restore(id,saved){
-    const owner=record(id),values=copy(saved);if(!Array.isArray(values)||values.length>1000)fail('INVALID_ARGUMENT','组件快照无效');
+    const owner=record(id),values=copy(saved);if(!Array.isArray(values)||values.length>protocol.limits.nodes)fail('INVALID_ARGUMENT','组件快照无效');
     for(const id of [...owner.children]){const child=record(id),value=values.find(item=>item&&item.id===child.source&&item.key===child.key);if(value){child.controller.restore(value.data);restore(id,value.children||[]);}}
   }
   function destroy(id){
@@ -146,7 +150,7 @@ if(!plain(message)||message.version!==1||!token(message.ownerId)||typeof message
     if(!['describe','data'].includes(message.method)&&!plain(value))fail('INVALID_ARGUMENT','实例端口需要参数对象');
     switch(message.method){
       case 'describe':return descriptor(owner);
-      case 'data':return owner.kind==='component'?copy(owner.controller.snapshot()):copy(owner.page.data);
+      case 'data':return owner.kind==='component'?copy(owner.controller.snapshot()):protocol.state(owner.page.data);
       case 'event':return invoke(owner,value);
       case 'callback.cancel':{if(!Array.isArray(value.ids))fail('INVALID_ARGUMENT','回调列表无效');for(const id of value.ids)owner.callbacks.delete(id);return {};}
       case 'callback':{const fn=owner.callbacks.get(value.id);if(!fn)fail('INSTANCE_CALLBACK','视图提交回调已失效');owner.callbacks.delete(value.id);timers.run(instance(owner),()=>fn.call(instance(owner)));return {};}

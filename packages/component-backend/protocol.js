@@ -1,7 +1,7 @@
 function createViewProtocol() {
   'use strict';
   const protocol = 'now-view-v1', version = 1;
-  const limits = Object.freeze({dataCharacters: 524288, packetCharacters: 1048576, eventCharacters: 131072, nodes: 12000, pending: 64, timeout: 5000});
+  const limits = Object.freeze({dataCharacters: 524288, stateCharacters: 4 * 1024 * 1024, packetCharacters: 1048576, eventCharacters: 131072, nodes: 12000, pending: 64, timeout: 5000});
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const token = value => typeof value === 'string' && /^[A-Za-z0-9:_-]{1,80}$/.test(value);
   const forbidden = new Set(['__proto__', 'constructor', 'prototype']);
@@ -13,7 +13,7 @@ function createViewProtocol() {
     if(!text||!Object.hasOwn(text,'value')||typeof text.value!=='string'||cursor&&(!Object.hasOwn(cursor,'value')||!Number.isSafeInteger(cursor.value)||cursor.value< -1||cursor.value>1000000))return undefined;
     return {value:text.value,...(cursor?{cursor:cursor.value}:{})};
   }
-  function snapshot(value, maximum = limits.packetCharacters) {
+  function snapshot(value, maximum = limits.packetCharacters, scope = '视图消息') {
     const seen = new Set();
     function visit(value, depth) {
       if (value === null || typeof value === 'string' || typeof value === 'boolean' || typeof value === 'number' && Number.isFinite(value)) return value;
@@ -31,21 +31,71 @@ function createViewProtocol() {
       seen.delete(value); return result;
     }
     const text = JSON.stringify(visit(value,0));
-    if (text.length > maximum) throw error('VIEW_LIMIT', '视图消息超过大小限制');
+    if (text.length > maximum) throw error('VIEW_LIMIT', `${scope}超过大小限制（${text.length}/${maximum} 个 UTF-16 码元）`);
     return JSON.parse(text);
   }
-  function data(value) { const result = snapshot(value, limits.dataCharacters); if (!object(result)) throw error('VIEW_PROTOCOL', '视图数据必须为 JSON 对象'); return result; }
+  function data(value, maximum = limits.dataCharacters) {
+    const result = snapshot(value, maximum, '视图数据');
+    if (!object(result)) throw error('VIEW_PROTOCOL', '视图数据必须为 JSON 对象');
+    return result;
+  }
+  // A live view can accumulate data from multiple bounded transport packets.
+  const state = value => data(value, Infinity);
+  const equal = (left, right) => left === right || JSON.stringify(left) === JSON.stringify(right);
+  function diff(previous, next) {
+    const set = Object.create(null), arrays = Object.create(null);
+    const remove = Object.keys(previous).filter(key => !Object.hasOwn(next, key));
+    for (const key of Object.keys(next)) {
+      const before = previous[key], after = next[key];
+      if (Array.isArray(before) && Array.isArray(after)) {
+        let start = 0, oldEnd = before.length, newEnd = after.length;
+        while (start < oldEnd && start < newEnd && equal(before[start], after[start])) start++;
+        if (start === oldEnd && start === newEnd) continue;
+        while (oldEnd > start && newEnd > start && equal(before[oldEnd - 1], after[newEnd - 1])) {
+          oldEnd--;
+          newEnd--;
+        }
+        if (start || oldEnd < before.length || newEnd < after.length || newEnd === start) {
+          arrays[key] = [start, oldEnd - start, after.slice(start, newEnd)];
+        } else set[key] = after;
+      } else if (!Object.hasOwn(previous, key) || !equal(before, after)) set[key] = after;
+    }
+    return {set, remove, ...(Object.keys(arrays).length ? {arrays} : {})};
+  }
+  function applyDelta(previous, delta, maximum = Infinity) {
+    if (!object(delta)) throw error('VIEW_PROTOCOL', '视图增量必须为 JSON 对象');
+    const {set, remove, arrays = {}} = delta;
+    if (!object(set) || !object(arrays) || !Array.isArray(remove) || new Set(remove).size !== remove.length ||
+        remove.some(key => typeof key !== 'string' || forbidden.has(key) || Object.hasOwn(set, key) || Object.hasOwn(arrays, key))) {
+      throw error('VIEW_PROTOCOL', '视图增量字段无效');
+    }
+    const next = {...previous, ...set};
+    for (const key of remove) delete next[key];
+    for (const [key, edit] of Object.entries(arrays)) {
+      const before = Object.hasOwn(previous, key) && previous[key];
+      if (forbidden.has(key) || Object.hasOwn(set, key) || !Array.isArray(before) || !Array.isArray(edit) || edit.length !== 3) {
+        throw error('VIEW_PROTOCOL', '视图数组增量无效');
+      }
+      const [start, count, items] = edit;
+      if (!Number.isSafeInteger(start) || start < 0 || start > before.length ||
+          !Number.isSafeInteger(count) || count < 0 || count > before.length - start || !Array.isArray(items)) {
+        throw error('VIEW_PROTOCOL', '视图数组增量范围无效');
+      }
+      next[key] = before.slice(0, start).concat(items, before.slice(start + count));
+    }
+    return data(next, maximum);
+  }
   function fields(value, names) { if (!object(value) || Object.keys(value).some(key => !names.includes(key))) throw error('VIEW_PROTOCOL', '视图消息字段无效'); }
-  function control(input) {
-    const value = snapshot(input);
-    const names={create:['route','kind','parentId','data','visible'],update:['set','remove','forced'],reset:['route','kind','parentId','data','visible','forced'],visibility:['visible'],destroy:[]};
+  function control(input, local = false) {
+    const value = snapshot(input, local ? Infinity : limits.packetCharacters);
+    const names={create:['route','kind','parentId','data','visible'],update:['set','remove','arrays','forced'],reset:['route','kind','parentId','data','visible','forced'],visibility:['visible'],destroy:[]};
     fields(value,['protocol','viewId','type','revision',...(names[value.type]||[])]);
     if (value.protocol !== protocol || !token(value.viewId) || !Number.isSafeInteger(value.revision) || value.revision < 1 || !['create','update','reset','visibility','destroy'].includes(value.type)) throw error('VIEW_PROTOCOL','视图控制消息无效');
-    if (['create','reset'].includes(value.type)) value.data = data(value.data);
+    if (['create','reset'].includes(value.type)) value.data = data(value.data, local ? Infinity : limits.dataCharacters);
     if (['create','reset'].includes(value.type) && (typeof value.route !== 'string' || !value.route || value.route.length > 2048 || !['page','component'].includes(value.kind) || value.parentId !== undefined && !token(value.parentId) || typeof value.visible !== 'boolean')) throw error('VIEW_PROTOCOL','视图实例信息无效');
     if (value.type === 'visibility' && typeof value.visible !== 'boolean') throw error('VIEW_PROTOCOL','视图可见性无效');
     if (value.type === 'update') {
-      value.set = data(value.set);
+      value.set = data(value.set, local ? Infinity : limits.dataCharacters);
       if (!Array.isArray(value.remove) || value.remove.some(key => typeof key !== 'string' || forbidden.has(key)) || new Set(value.remove).size !== value.remove.length || value.remove.some(key => Object.hasOwn(value.set,key))) throw error('VIEW_PROTOCOL','视图删除字段无效');
     }
     if (['update','reset'].includes(value.type) && (!Array.isArray(value.forced) || value.forced.some(key => typeof key !== 'string' || forbidden.has(key)) || new Set(value.forced).size !== value.forced.length)) throw error('VIEW_PROTOCOL','视图强制更新字段无效');
@@ -60,16 +110,24 @@ function createViewProtocol() {
     if (!token(options.id)) throw error('VIEW_PROTOCOL','视图 ID 无效');
     const pending = new Map(), nodes = new Map();
     const later = options.setTimeout || setTimeout, clear = options.clearTimeout || clearTimeout;
-    let current = data(options.data || {}), revision = 0, closed = false, visible = !!options.visible, lastEvent = 0, broken = false, bindingFloor = 1;
+    const now = options.now || (() => globalThis.performance?.now() ?? Date.now());
+    const viewState = value => data(value, options.local ? Infinity : limits.stateCharacters);
+    let current = data(options.data || {}, options.local ? Infinity : limits.dataCharacters), revision = 0, closed = false, visible = !!options.visible, lastEvent = 0, broken = false, bindingFloor = 1;
     function post(value) { options.send(snapshot({...value,protocol,viewId:options.id})); }
     function commit(type, extra) {
       if (closed) throw error('PAGE_UNLOADED','视图实例已销毁');
       if (pending.size >= limits.pending) throw error('VIEW_LIMIT','视图等待项过多');
-      const next = revision + 1, packet = control({...extra,protocol,viewId:options.id,type,revision:next});
+      const next = revision + 1, packet = control({...extra,protocol,viewId:options.id,type,revision:next}, options.local);
       const receipt = deferred(next); revision = next;
-      const timer = later(() => { const item=pending.get(next); if(!item)return;pending.delete(next);clear(timer);broken=true;nodes.clear();receipt.fail(error('VIEW_TIMEOUT','等待视图提交超时')); },limits.timeout);
-      pending.set(next,{receipt,timer});
-      try { options.send(snapshot(packet)); } catch (failure) { clear(timer);pending.delete(next);broken=true;nodes.clear();receipt.fail(failure); }
+      const started = now();
+      const item = {receipt, lastProgress: started, deadline: started + limits.timeout * 4};
+      item.expire = () => {
+        if (!pending.delete(next)) return;
+        broken=true;nodes.clear();receipt.fail(error('VIEW_TIMEOUT','等待视图提交超时'));
+      };
+      item.timer = later(item.expire, limits.timeout);
+      pending.set(next,item);
+      try { options.send(packet); } catch (failure) { clear(item.timer);pending.delete(next);broken=true;nodes.clear();receipt.fail(failure); }
       return receipt;
     }
     function receive(input) {
@@ -109,13 +167,28 @@ function createViewProtocol() {
       if(result&&typeof result.then==='function')Promise.resolve(result).then(value=>finish(value),failure=>finish(undefined,failure));else finish(result);
       return true;
     }
-    return Object.freeze({id:options.id,receive,isBroken:()=>broken,
+    function renderProgress(activeRevision) {
+      const item = pending.get(activeRevision);
+      if (!item || broken) return;
+      const time = now(), remaining = item.deadline - time;
+      const sinceProgress = time - item.lastProgress;
+      if (remaining <= 0 || sinceProgress >= limits.timeout || sinceProgress < limits.timeout / 10) return;
+      item.lastProgress = time;
+      clear(item.timer);
+      item.timer = later(item.expire, Math.min(limits.timeout, remaining));
+    }
+    return Object.freeze({id:options.id,receive,renderProgress,isBroken:()=>broken,
       create(){return commit('create',{route:options.route,kind:options.kind||'page',...(options.parentId?{parentId:options.parentId}:{}),data:current,visible});},
-      update(value,forced=[]){const next=data(value),set=Object.create(null),remove=Object.keys(current).filter(key=>!Object.hasOwn(next,key));for(const key of Object.keys(next))if(!Object.hasOwn(current,key)||JSON.stringify(current[key])!==JSON.stringify(next[key]))set[key]=next[key];const receipt=commit('update',{set,remove,forced:[...new Set(forced)]});current=next;return receipt;},
-      reset(value=current){const next=data(value);for(const item of pending.values()){clear(item.timer);item.receipt.fail(error('VIEW_RESET','视图重同步取代旧提交'));}pending.clear();bindingFloor=revision+1;broken=false;nodes.clear();const receipt=commit('reset',{route:options.route,kind:options.kind||'page',...(options.parentId?{parentId:options.parentId}:{}),visible,data:next,forced:Object.keys(next)});current=next;return receipt;},
+      update(value,forced=[]){
+        const next = viewState(value);
+        const receipt = commit('update', {...diff(current, next), forced: [...new Set(forced)]});
+        current = next;
+        return receipt;
+      },
+      reset(value=current){const next=viewState(value);for(const item of pending.values()){clear(item.timer);item.receipt.fail(error('VIEW_RESET','视图重同步取代旧提交'));}pending.clear();bindingFloor=revision+1;broken=false;nodes.clear();const receipt=commit('reset',{route:options.route,kind:options.kind||'page',...(options.parentId?{parentId:options.parentId}:{}),visible,data:next,forced:Object.keys(next)});current=next;return receipt;},
       visibility(value){if(typeof value!=='boolean')throw error('VIEW_PROTOCOL','可见性必须为布尔值');const receipt=commit('visibility',{visible:value});visible=value;return receipt;},
       destroy(){if(closed)return;closed=true;visible=false;nodes.clear();for(const item of pending.values()){clear(item.timer);item.receipt.fail(error('PAGE_UNLOADED','视图已销毁'));}pending.clear();try{post({type:'destroy',revision:++revision});}catch(_){}},
-      inspect(){return {id:options.id,revision,closed,visible,broken,pending:pending.size,nodes:nodes.size,data:snapshot(current)};}
+      inspect(){return {id:options.id,revision,closed,visible,broken,pending:pending.size,nodes:nodes.size,data:state(current)};}
     });
   }
   function createReceiver(options) {
@@ -139,17 +212,17 @@ function createViewProtocol() {
         drain();
       }
       try{
-        if(value.type==='create'||value.type==='reset')next=data(value.data);
-        if(value.type==='update'){next={...current,...value.set};for(const key of value.remove)delete next[key];next=data(next);}
+        if(value.type==='create'||value.type==='reset')next=value.data;
+        if(value.type==='update')next=applyDelta(current,value,options.local ? Infinity : limits.stateCharacters);
         rendering=value.revision;
         if(value.type==='reset')nodes.clear();
-        const result=['update','reset'].includes(value.type)?options.render(snapshot(next),value.forced,{reset:value.type==='reset',revision:value.revision}):undefined;
+        const result=['update','reset'].includes(value.type)?options.render(state(next),value.forced,{reset:value.type==='reset',revision:value.revision}):undefined;
         if(result&&typeof result.then==='function')Promise.resolve(result).then(()=>finish(),failure=>finish(failure));else finish();
         return true;
       }catch(failure){if(!rendering)rendering=value.revision;finish(failure);return false;}
     }
     function receive(input){
-      let value;try{value=snapshot(input);}catch(_){return false;}
+      let value;try{value=snapshot(input, options.local ? Infinity : limits.packetCharacters);}catch(_){return false;}
       if(value.protocol!==protocol||value.viewId!==options.id)return false;
       if(value.type==='event-result'){
         const node=nodes.get(value.nodeId);
@@ -157,7 +230,7 @@ function createViewProtocol() {
         if(value.ok&&inputResult(value.value)!==undefined&&options.result)options.result(value.nodeId,inputResult(value.value));
         return true;
       }
-      try{value=control(value);}catch(failure){if(Number.isSafeInteger(value.revision))ack(value,failure);return false;}
+      try{value=control(value, options.local);}catch(failure){if(Number.isSafeInteger(value.revision))ack(value,failure);return false;}
       if(closed)return false;
       if(value.type==='destroy'){
         if(value.revision<=revision)return false;
@@ -172,11 +245,12 @@ function createViewProtocol() {
       invalidateInput(nodeId){const node=nodes.get(nodeId);if(node)node.lastInput=0;},
       remove(nodeId){const node=nodes.get(nodeId);if(!node)return;nodes.delete(nodeId);if(!closed)post({type:'unbind',revision:rendering||revision,nodeId,epoch:node.epoch});},
       event(nodeId,key,input={}){const node=nodes.get(nodeId);if(closed||!visible||!node?.epoch)return false;const binding=node.bindings.find(item=>item.key===key);if(!binding)return false;const eventId=++nextEvent;if(binding.name==='input')node.lastInput=eventId;const target=nodes.get(input.targetNodeId);post({type:'event',revision:rendering||revision,nodeId,epoch:node.epoch,eventId,key,...(target?.epoch?{targetNodeId:input.targetNodeId,targetEpoch:target.epoch}:{}),detail:Object.hasOwn(input,'detail')?input.detail:{},touches:input.touches||[],changedTouches:input.changedTouches||[],timeStamp:Number.isFinite(input.timeStamp)?input.timeStamp:0});return true;},
-      inspect(){return {id:options.id,revision,closed,visible,broken,nodes:nodes.size,data:snapshot(current)};}
+      inspect(){return {id:options.id,revision,closed,visible,broken,nodes:nodes.size,data:state(current)};}
     });
   }
-  function connect(options){let logic;const receiver=createReceiver({...options,send:value=>logic.receive(value)});logic=createLogic({...options,send:value=>receiver.receive(value)});const receipt=logic.create();if(receipt.error)throw receipt.error;return Object.freeze({logic,receiver});}
-  return Object.freeze({version,protocol,limits,snapshot,inputResult,createLogic,createReceiver,connect});
+  // connect() joins endpoints in the same JavaScript context. Only the RPC transport needs wire-sized packets.
+  function connect(options){let logic;const receiver=createReceiver({...options,local:true,send:value=>logic.receive(value)});logic=createLogic({...options,local:true,send:value=>receiver.receive(value)});const receipt=logic.create();if(receipt.error)throw receipt.error;return Object.freeze({logic,receiver});}
+  return Object.freeze({version,protocol,limits,snapshot,state,diff,applyDelta,inputResult,createLogic,createReceiver,connect});
 }
 
 module.exports = createViewProtocol;

@@ -12,6 +12,7 @@
     "progress.js",
     "attributes.js",
     "browser.js",
+    "button.js",
     "source.js",
     "README.md",
     "text-input.js",

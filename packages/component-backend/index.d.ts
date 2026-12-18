@@ -17,6 +17,7 @@ export interface ProtocolOptions {
   visible?: boolean;
   setTimeout?: ScheduleTimeout;
   clearTimeout?: CancelTimeout;
+  now?: () => number;
   render(value: Dictionary, forced: string[], settings: {reset: boolean; revision: number}): void | PromiseLike<unknown>;
   result?(nodeId: string, value: string | {value: string; cursor?: number}): void;
   visibility?(visible: boolean): void;
@@ -28,6 +29,8 @@ export interface ProtocolInspection {id: string; revision: number; closed: boole
 export interface ProtocolLogic {
   readonly id: string;
   receive(packet: unknown): boolean;
+  /** Renew the idle deadline of the current, actively progressing commit. */
+  renderProgress(revision: number): void;
   isBroken(): boolean;
   create(): Receipt;
   update(data: Dictionary, forced?: string[]): Receipt;
@@ -47,11 +50,19 @@ export interface ProtocolReceiver {
   event(nodeId: string, key: string, input?: Dictionary): boolean;
   inspect(): ProtocolInspection;
 }
+export interface ViewDataDelta {
+  set: Dictionary;
+  remove: string[];
+  arrays?: Record<string, [start: number, deleteCount: number, items: unknown[]]>;
+}
 export interface ViewProtocol {
   readonly version: 1;
   readonly protocol: string;
-  readonly limits: {readonly dataCharacters: number; readonly packetCharacters: number; readonly eventCharacters: number; readonly nodes: number; readonly pending: number; readonly timeout: number};
+  readonly limits: {readonly dataCharacters: number; readonly stateCharacters: number; readonly packetCharacters: number; readonly eventCharacters: number; readonly nodes: number; readonly pending: number; readonly timeout: number};
   snapshot<T>(value: T, maximum?: number): T;
+  state<T extends Dictionary>(value: T): T;
+  diff(previous: Dictionary, next: Dictionary): ViewDataDelta;
+  applyDelta(previous: Dictionary, delta: ViewDataDelta): Dictionary;
   inputResult(value: unknown): string | {value: string; cursor?: number} | undefined;
   connect(options: ProtocolOptions): {logic: ProtocolLogic; receiver: ProtocolReceiver};
   createLogic(options: Omit<ProtocolOptions, 'render'> & {render?: ProtocolOptions['render']; send(packet: Dictionary): void}): ProtocolLogic;

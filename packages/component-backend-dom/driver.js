@@ -30,6 +30,21 @@ function createDomBackend(environment) {
     if(!lazyObserver)lazyObserver=new root.IntersectionObserver(entries=>{for(const entry of entries){const image=lazyImages.get(entry.target);if(!image||!entry.isIntersecting||image.ready)continue;image.ready=true;lazyObserver.unobserve(entry.target);image.render();}},{rootMargin:'200px'});
     lazyImages.set(element,{source,ready:false,render:ready});lazyObserver.observe(element);return true;
   }
+  // Compiled templates use stateless readers. Keep immutable WXS modules warm per
+  // factory, within this backend only (including across component remounts).
+  const wxsTemplates = new WeakMap();
+  const string = value => value === null || value === undefined ? '' : String(value);
+  function read(value, key) { return value !== null && value !== undefined && Object.hasOwn(Object(value), key) ? Object(value)[key] : undefined; }
+  function lookup(scope, key) { for (; scope; scope = Object.getPrototypeOf(scope)) if (Object.hasOwn(scope, key)) return scope[key]; }
+  function templateFor(route) {
+    const factory = config.templates[route];
+    let template = wxsTemplates.get(factory);
+    if (!template) {
+      template = factory(lookup, read, string, config.wxsRuntime);
+      if (template.wxs) wxsTemplates.set(factory, template);
+    }
+    return template;
+  }
   function createView(instanceId, route, placement) {
   const document = root.document, mount = placement?.mount || document.createElement('section');
   if (!placement) {
@@ -80,6 +95,7 @@ function createDomBackend(environment) {
   const queryTools=config.selectorQuery();
   const components = new Map(), pendingRoots = new Set(), viewElements = new Map();
   let renderRoots = new Set(), renderedData = {}, childCommits = [], incompleteTree = [];
+  let activeRenderRevision;
   let desiredVisibility=!!placement?.visible;
   let externalClasses = {}, inheritedRules = {},projectedNodes=[],slotNodes=new Map();
   const request=(method,value)=>instances.request({version:1,ownerId:instanceId,method,...(value===undefined?{}:{value})});
@@ -96,12 +112,10 @@ function createDomBackend(environment) {
   const pickerControls=config.pickerRuntime?.(root,{regionData:config.regionData,Error:ErrorType,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,report:error=>{if(typeof root.reportError==='function')root.reportError(error);else root.setTimeout(()=>{throw error;},0);}});
   const forms = config.formRuntime(root, ErrorType, {picker:pickerControls,changed:()=>textInputs.flush(),scope: ++formScope, mount, live: () => !disposed, node: element => elements.get(element), component:element=>{const component=components.get(element);return component?request('field.read',{id:component.instanceId}):null;},resetField:(id,value)=>request('field.reset',{id,value})});
   let previous = [], scheduled = false, disposed = false, callbacks = [], scroll = [0, 0], dirty = false;
+  let acknowledgedData;
   const a11y=accessibility?.scope({live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),activate(element,event){const node=elements.get(element);if(node&&interactions.live(node))eventTools.route(node,'tap',{}, {bubbles:true,composed:true,capturePhase:true},event);}});
   const remoteImages=new Map();
   const virtualLists=config.virtualList?.(root,{invalidate:()=>{if(!disposed)schedule();}});
-  const string = value => value === null || value === undefined ? '' : String(value);
-  function read(value, key) { return value !== null && value !== undefined && Object.hasOwn(Object(value), key) ? Object(value)[key] : undefined; }
-  function lookup(scope, key) { for (; scope; scope = Object.getPrototypeOf(scope)) if (Object.hasOwn(scope, key)) return scope[key]; }
   const backToTop=config.backToTop?.(root);
   const nativeControls=config.nativeComponents?.(root,{backToTop,Error:ErrorType,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,asset,find:id=>[...viewElements.values()].find(element=>!element.virtualRange&&(element.id===id||element.getAttribute?.('id')===id)),imageStatus:url=>{const entry=remoteImages.get(url);if(!entry)return{pending:true};if(entry.error)return{error:entry.error};if(entry.data)return{ready:true};return{pending:true};}});
   const interactiveControls=config.interactiveComponents?.(root,{Error:ErrorType,style,classes:classNames,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative});
@@ -111,9 +125,9 @@ function createDomBackend(environment) {
   const textInputs=config.textInput(root,{Error:ErrorType,scope:instanceId,styleRoot,style,classes:classNames,accessoryHeight:element=>keyboardAccessories?.height(element)||0,live:node=>interactions.live(node),emit:emitNative,invalidate:node=>port.receiver.invalidateInput(node.viewNodeId),height:node=>{const match=/(?:^|;)\s*height\s*:\s*([^;]+)/i.exec(style(node.attrs.style,node.origin));return match?match[1]:'';}});
   const pageMeta=placement?undefined:config.pageMeta?.(root,{mount,Error:ErrorType,style,emit:emitNative,send:value=>request('page.meta',value),live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible()});
   const projection=config.projectionPlanner();
-  const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,canvasTransfer:environment.canvasTransfer,accessibility,owner:componentTools?(placement?'':config.styleTokens[route]+' ')+instanceId:undefined});
+  const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,activateButton:eventTools.activateButton,canvasTransfer:environment.canvasTransfer,accessibility,owner:componentTools?(placement?'':config.styleTokens[route]+' ')+instanceId:undefined});
   const attributes=builtins.attributes;
-  const template = config.templates[route](lookup, read, string, config.wxsRuntime);
+  const template = templateFor(route);
   function normalizedPath(path) {
     const output = [];
     for (const part of path.split('/')) { if (!part || part === '.') continue; if (part === '..') { if (!output.length) return null; output.pop(); } else output.push(part); }
@@ -178,18 +192,26 @@ function createDomBackend(environment) {
     render(value,forced,settings){
       renderedData=value;renderRoots=new Set(forced);
       return drive((function*(){
-        if(settings.reset){
-          yield* dropRenderTrees(true);
-          pendingRelationMoves=[];
+        activeRenderRevision = settings.revision;
+        try {
+          if(settings.reset){
+            yield* dropRenderTrees(true);
+            pendingRelationMoves=[];
+          }
+          const result = yield* renderDOM();
+          return result?.then ? yield result : result;
+        } finally {
+          activeRenderRevision = undefined;
         }
-        return yield* renderDOM();
       })());
     },
     result(nodeId,value){const element=viewElements.get(nodeId);if(element?.isConnected)textInputs.result(element,value);},
     invoke:(binding,event)=>request('event',{binding,event}),
     onError(error){throw error;}
   });
-  instances.connect(instanceId,{query,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),mount:()=>mount,
+  instances.connect(instanceId,{query,renderProgress(){
+      if (activeRenderRevision !== undefined) port.logic.renderProgress(activeRenderRevision);
+    },camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),mount:()=>mount,
     render:()=>render(),markChanges:value=>markChanges(value),destroy:()=>destroy(),
     dispatch(value){const element=viewElements.get(value.nodeId);if(!element||disposed)return;eventTools.route(elements.get(element),value.name,value.detail,value.settings);}
   });
@@ -271,7 +293,9 @@ function createDomBackend(environment) {
       record.view.setExternal(classes, rules);
       record.identity = next.identity;
       yield* patchChildren(record.parking,old?.children||[],next.children,next);record.view.project(next.children);
-      const receipt=record.view.render();if(metrics)metrics.componentRenders=(metrics.componentRenders||0)+1;if(receipt&&!receipt.settled)childCommits.push(receipt.done);
+      // Projection and external styles can change the child tree independently of its data.
+      const reuse = !old?.children?.length && !next.children.length && !record.externalClasses.length;
+      const receipt=record.view.render(reuse);if(metrics)metrics.componentRenders=(metrics.componentRenders||0)+1;if(receipt&&!receipt.settled)childCommits.push(receipt.done);
       return;
     }
     if(next.tag==='slot'){
@@ -325,18 +349,39 @@ function createDomBackend(environment) {
     }
   }
   function moved(){return drive((function*(){for(const node of previous)yield* notifyMoved(node);})());}
+  function* patchChild(node, previous, logicalParent) {
+    node.logicalParent = logicalParent;
+    if (previous) {
+      node.projectedParent = previous.projectedParent;
+      node.element = previous.element;
+      node.viewNodeId = previous.viewNodeId;
+    } else {
+      node.viewNodeId = node.tag === '#text' ? undefined : port.receiver.node();
+      node.element = create(node);
+    }
+    if (node.viewNodeId) viewElements.set(node.viewNodeId, node.element);
+    yield* patch(node.element, previous || null, node);
+  }
   function* patchChildren(parent, old, next,logicalParent=null) {
     const plan=reconciler.plan(old,next),removed=new Set(plan.removeFirst);
+    const prepared = new Set();
+    if (environment.remote && plan.removeFirst.length && !parent.projection) {
+      // Keep the old branch visible while its detached replacement waits for Worker components.
+      const firstCommit = childCommits.length;
+      for (const {node, previous: candidate} of plan.entries) {
+        if (candidate) continue;
+        yield* patchChild(node, null, logicalParent);
+        prepared.add(node);
+      }
+      if (childCommits.length > firstCommit) yield Promise.all(childCommits.slice(firstCommit));
+    }
     // Remove obsolete siblings before moving surviving nodes, preserving native click activation.
     for(const node of plan.removeFirst){yield* drop(node);node.element.remove();}
     let cursor=componentTools?parent.childNodes[0]||null:null;
     const projectedOrder=parent.projection?old.filter(node=>!removed.has(node)).map(node=>node.element):null;
     for (let index = 0; index < next.length; index++) {
       const {node,previous:candidate}=plan.entries[index],match=!!candidate;
-      node.logicalParent=logicalParent;
-      if (match) { node.projectedParent=candidate.projectedParent;node.element = candidate.element;node.viewNodeId=candidate.viewNodeId; } else {node.viewNodeId=node.tag==='#text'?undefined:port.receiver.node();node.element=create(node);}
-      if(node.viewNodeId)viewElements.set(node.viewNodeId,node.element);
-      yield* patch(node.element, match ? candidate : null, node);
+      if (!prepared.has(node)) yield* patchChild(node, candidate, logicalParent);
       let moved=false;
       if(node.tag==='keyboard-accessory'){if(!match)parent.append(node.element);}
       else if(logicalParent?.tag==='editor'&&node.tag==='editor-portal'){if(!match)parent.append(node.element);}
@@ -353,7 +398,9 @@ function createDomBackend(environment) {
   }
   function* renderDOM() {
     if (disposed) return;
-    childCommits=[];template.wxs?.reset();
+    childCommits=[];
+    // Reset this render’s WXS budget; evaluation is synchronous before any DOM yield.
+    template.wxs?.reset();
     const evaluated=evaluator.evaluate(renderedData,renderRoots),next=config.componentPlaceholders?placeholderNodes(evaluated.nodes):evaluated.nodes,templateCalls=evaluated.templateCalls;if(metrics){metrics.viewRenders=(metrics.viewRenders||0)+1;metrics.viewNodes=(metrics.viewNodes||0)+next.length;metrics.templateCalls=(metrics.templateCalls||0)+templateCalls;}
     if(placement&&next.some(node=>['page-meta','navigation-bar'].includes(node.tag)))throw new ErrorType('页面配置节点只能用于页面根',{code:'INVALID_ARGUMENT'});
     pageMeta?.validate(next);
@@ -375,10 +422,12 @@ function createDomBackend(environment) {
     if(childCommits.length)return Promise.all(childCommits).then(()=>virtualLists?.flush());
     virtualLists?.flush();
   }
-  function render(){
+  function render(reuse = false){
     if(disposed)return;
-    const forced=[...pendingRoots];pendingRoots.clear();dirty=false;
     const data=request('data');
+    const dataKey=environment.remote ? JSON.stringify(data) : undefined;
+    if (reuse && dataKey !== undefined && dataKey === acknowledgedData && isIdle()) return;
+    const forced=[...pendingRoots];pendingRoots.clear();dirty=false;
     const commit=()=>port.logic.isBroken()?port.logic.reset(data):port.logic.update(data,forced);
     let receipt=commit();
     if(receipt.error?.code==='VIEW_REVISION')receipt=commit();
@@ -393,6 +442,7 @@ function createDomBackend(environment) {
       done.catch(()=>{});
       receipt={get revision(){return attempt.revision;},get settled(){return settled;},get error(){return error;},done};
     }
+    if (environment.remote) receipt.done.then(() => { acknowledgedData = dataKey; }, () => { acknowledgedData = undefined; });
     trackCommit?.(receipt.done);
     if(receipt.error)throw receipt.error;
     injectAfterCommit(receipt);
@@ -451,8 +501,12 @@ function createDomBackend(environment) {
     return tools.measure(root,mount,operations,value=>{const parts=selector.parse(value);return [...nodes.values()].filter(node=>!node.element.virtualRange&&selector.matchesNode(node,parts,nodes)).map(node=>node.element);},element=>{const attrs=elements.get(element)?.attrs||{},dataset={};for(const[key,value]of Object.entries(attrs))if(key.startsWith('data-')&&value!==undefined)dataset[key.slice(5).replace(/-([a-z])/g,(_match,char)=>char.toUpperCase())]=JSON.stringify(value);return{dataset};},viewport,{imageSource:canvasImageSource,contextMarker:environment.remote,...(environment.remote?{editorMarker:element=>({__nowEditorContext:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId}})}:{}),...(environment.remote?{nodeMarker:element=>({__nowCanvasNode:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId,width:Number((element.weappCanvas||element).width)||300,height:Number((element.weappCanvas||element).height)||150}})}:{})});
   }
   refreshSharedStyles();
-  const api={refreshSharedStyles,refreshCamera,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),isIdle:()=>!disposed&&!dirty&&!scheduled&&!port.logic.isBroken()&&!port.logic.inspect().pending&&[...components.values()].every(record=>record.view.isIdle()),editor:(nodeId,method,value)=>editorControls.execute(nodeId,method,value),canvasNode:nodeId=>{const found=viewElements.get(nodeId),element=found?.weappCanvas||found;if(disposed||!element||String(element.tagName).toUpperCase()!=='CANVAS')throw new ErrorType('画布节点已销毁',{code:'PAGE_UNLOADED'});return element;},back:()=>layerControls?.back()||false,project,query,render,schedule,pageLifetime,markChanges,setExternal,visibility,refreshControls,moved,
-    show(){mount.hidden=false;visibility(true);const receipt=render();pageLifetime('show');if(root.scrollTo)root.scrollTo(scroll[0],scroll[1]);return receipt;},
+  function isIdle() {
+    return !disposed && !dirty && !scheduled && !port.logic.isBroken() && !port.logic.inspect().pending &&
+      [...components.values()].every(record => record.confirmedConnected === record.element.isConnected && record.view.isIdle());
+  }
+  const api={refreshSharedStyles,refreshCamera,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),isIdle,editor:(nodeId,method,value)=>editorControls.execute(nodeId,method,value),canvasNode:nodeId=>{const found=viewElements.get(nodeId),element=found?.weappCanvas||found;if(disposed||!element||String(element.tagName).toUpperCase()!=='CANVAS')throw new ErrorType('画布节点已销毁',{code:'PAGE_UNLOADED'});return element;},back:()=>layerControls?.back()||false,project,query,render,schedule,pageLifetime,markChanges,setExternal,visibility,refreshControls,moved,
+    show(reuse){mount.hidden=false;visibility(true);const receipt=render(reuse);pageLifetime('show');if(root.scrollTo)root.scrollTo(scroll[0],scroll[1]);return receipt;},
     hide(){visibility(false);pageLifetime('hide');scroll=[root.scrollX||0,root.scrollY||0];},
     destroy
   };

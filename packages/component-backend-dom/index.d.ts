@@ -79,14 +79,14 @@ export interface DomPlacement {
   lazyState?: {ready: Set<string>; failed: Set<string>; jobs: Map<string, Promise<unknown>>; views: Set<() => void>; closed: boolean};
 }
 export interface DomView {
-  render(): Receipt | void;
+  render(reuse?: boolean): Receipt | void;
   /** Tokens come from the instance registry callback table, never function values. */
   schedule(callbackToken?: number): void;
   markChanges(patch: Dictionary): void;
   project(nodes: unknown[]): void;
   query(operations: QueryOperation[]): QueryResult[] | Promise<QueryResult[]>;
   visibility(visible: boolean): void;
-  show(): Receipt | void;
+  show(reuse?: boolean): Receipt | void;
   hide(): void;
   destroy(): void | Promise<unknown>;
   isIdle(): boolean;

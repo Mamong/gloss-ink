@@ -8,6 +8,7 @@ function createAccessibility(root, options) {
     'aria-owns':['ariaOwnsElements',false], 'aria-activedescendant':['ariaActiveDescendantElement',true]
   };
   const present=value=>value!==null&&value!==undefined;
+  const customButton = element => element.tagName === 'NOW-WEAPP-BUTTON';
   const fail=message=>{throw new options.Error(message,{code:'INVALID_ARGUMENT'});};
   function validate(attrs){
     for(const[name,value]of Object.entries(attrs)){
@@ -96,7 +97,7 @@ function createAccessibility(root, options) {
         record.target=destination;record.pressed=false;record.listeners=[];
       }
       const role=String(record.attrs['aria-role']||'').trim().split(/\s+/)[0];
-      const eligible=['button','link'].includes(role)&&present(record.attrs.tabindex)&&record.attrs.tabindex!==false&&!['BUTTON','INPUT','TEXTAREA','SELECT','A'].includes(destination.tagName)&&record.tag!=='navigator';
+      const eligible=['button','link'].includes(role)&&present(record.attrs.tabindex)&&record.attrs.tabindex!==false&&!['BUTTON','INPUT','TEXTAREA','SELECT','A'].includes(destination.tagName)&&record.tag!=='navigator'&&!customButton(destination);
       if(!eligible&&record.listeners.length){for(const[type,listener]of record.listeners)destination.removeEventListener(type,listener,true);record.listeners=[];record.pressed=false;}
       if(eligible&&!record.listeners.length){
         record.listeners=[['keydown',event=>keyboard(record,event,false)],['keyup',event=>keyboard(record,event,true)],['blur',()=>{record.pressed=false;}]];
@@ -105,7 +106,7 @@ function createAccessibility(root, options) {
     }
     function patch(element,node){
       if(closed||!element?.setAttribute||element.virtualRange)return;
-      if(!present(node.attrs.id)&&!Object.keys(node.attrs).some(name=>name.startsWith('aria-')||name==='tabindex')){remove(element);return;}
+      if(!customButton(element)&&!present(node.attrs.id)&&!Object.keys(node.attrs).some(name=>name.startsWith('aria-')||name==='tabindex')){remove(element);return;}
       let record=records.get(element);
       if(!record){record={element,tag:node.tag,attrs:node.attrs,managed:new Map(),references:new Map(),referenceStates:new Map(),listeners:[]};records.set(element,record);}
       if(record.attrs?.['aria-role']!==node.attrs['aria-role']||record.attrs?.tabindex!==node.attrs.tabindex||record.attrs?.['aria-disabled']!==node.attrs['aria-disabled'])record.pressed=false;
@@ -121,6 +122,13 @@ function createAccessibility(root, options) {
           if(name==='aria-role'){if(present(value)&&value!==false&&String(value).trim())desired.set('role',String(value).trim());continue;}
           if(name==='tabindex'){if(present(value)&&value!==false)desired.set(name,String(value));continue;}
           if(name.startsWith('aria-')&&!relations[name]&&present(value))desired.set(name,String(value));
+        }
+        if (customButton(record.element)) {
+          if (record.element.disabled) {
+            desired.set('tabindex', '-1');
+            desired.set('aria-disabled', 'true');
+            if (record.element.getRootNode().activeElement === record.element) record.element.blur();
+          } else if (!desired.has('tabindex')) desired.set('tabindex', '0');
         }
         // Reapply authored semantics after native controls update their own defaults.
         manage(record,record.target,desired);
