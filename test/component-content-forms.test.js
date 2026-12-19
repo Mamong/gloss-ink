@@ -41,3 +41,12 @@ test('rich-text images keep HTTPS resource references without a byte request and
  assert.equal(element.querySelectorAll('img').length,1);assert.equal(element.querySelector('img').getAttribute('src'),'https://unlisted.example/first.png');assert.deepEqual(urls,['https://unlisted.example/first.png']);
  runtime.patch(element,{attrs:{nodes:[{name:'img',attrs:{src:'https://other-cdn.example/second.png'}}]}});assert.equal(element.querySelectorAll('img').length,1);assert.equal(element.querySelector('img').getAttribute('src'),'https://other-cdn.example/second.png');runtime.dispose();
 });
+
+test('text inputs receive a host-only name when WXML does not provide one', t => {
+ const root=environment(t),runtime=textRuntime(root),generated=root.document.createElement('input'),explicit=root.document.createElement('input');
+ runtime.create(generated,{tag:'input',attrs:{},events:[],forced:[]});
+ runtime.create(explicit,{tag:'input',attrs:{name:'query'},events:[],forced:[]});
+ assert.equal(generated.getAttribute('name'),'now-input-test-1');
+ assert.equal(explicit.getAttribute('name'),'now-input-test-2');
+ runtime.dispose();
+});
