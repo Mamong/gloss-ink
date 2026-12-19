@@ -48,5 +48,8 @@ test('text inputs receive a host-only name when WXML does not provide one', t =>
  runtime.create(explicit,{tag:'input',attrs:{name:'query'},events:[],forced:[]});
  assert.equal(generated.getAttribute('name'),'now-input-test-1');
  assert.equal(explicit.getAttribute('name'),'now-input-test-2');
+ generated.removeAttribute('name');
+ runtime.patch(generated,{tag:'input',attrs:{},events:[],forced:[]},{tag:'input',attrs:{name:'old'},events:[],forced:[]});
+ assert.equal(generated.getAttribute('name'),'now-input-test-1');
  runtime.dispose();
 });
