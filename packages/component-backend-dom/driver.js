@@ -365,7 +365,12 @@ function createDomBackend(environment) {
   function* patchChildren(parent, old, next,logicalParent=null) {
     const plan=reconciler.plan(old,next),removed=new Set(plan.removeFirst);
     const prepared = new Set();
-    if (environment.remote && plan.removeFirst.length && !parent.projection) {
+    // A page root is the visible surface, not a component slot. Keeping its
+    // obsolete branch mounted until Worker children acknowledge is observable
+    // as stale/overlapping layout during same-page state changes (for example
+    // results -> loading after a new search). Component slots still use the
+    // handoff below so their owner can finish detaching before replacement.
+    if (environment.remote && plan.removeFirst.length && !parent.projection && logicalParent !== null) {
       // Keep the old branch visible while its detached replacement waits for Worker components.
       const firstCommit = childCommits.length;
       for (const {node, previous: candidate} of plan.entries) {

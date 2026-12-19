@@ -199,3 +199,24 @@ test('an update queued behind a failed patch recovers without duplicating partia
   assert.equal(nodes[0].textContent, 'recovered queue');
   assert.equal(f.root.document.querySelector('#child').shadowRoot.querySelector('.child-value').textContent, '4');
 });
+
+test('remote page roots remove an obsolete conditional branch before creating its replacement component', async t => {
+  let f;
+  const intercept = (message, run) => {
+    if (message.method === 'component.create' && message.value.source === 'child') {
+      assert.equal(f.root.document.getElementById('loading'), null,
+        'the old page-root branch must not remain visible while the replacement is prepared');
+    }
+    return run();
+  };
+  f = fixture(t, {
+    remote: true,
+    intercept,
+    pageTemplate: '<bench wx:if="{{present}}" id="child" value="{{value}}"/><text wx:else id="loading">loading</text>'
+  });
+  await finish(f.view.show());
+  await f.update({present: false});
+  assert.equal(f.root.document.getElementById('loading').textContent, 'loading');
+  await f.update({present: true});
+  assert.ok(f.root.document.getElementById('child'));
+});
