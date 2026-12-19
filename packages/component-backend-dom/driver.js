@@ -380,8 +380,19 @@ function createDomBackend(environment) {
       }
       if (childCommits.length > firstCommit) yield Promise.all(childCommits.slice(firstCommit));
     }
-    // Remove obsolete siblings before moving surviving nodes, preserving native click activation.
-    for(const node of plan.removeFirst){yield* drop(node);node.element.remove();}
+    // Detach obsolete siblings before asynchronous component cleanup. In a remote
+    // Worker view, drop() may wait for component.destroy/web-view teardown. If the
+    // physical branch stays mounted until that acknowledgement, the old result
+    // grid remains in layout while the next branch is being prepared, which is
+    // observable as a transient overlap/reflow on repeated search and pagination.
+    // Detaching first preserves the same cleanup order while making the visible
+    // tree reflect the new branch immediately.
+    for(const node of plan.removeFirst){
+      const detachFirst=environment.remote && !parent.projection && logicalParent===null;
+      if(detachFirst) node.element?.remove();
+      yield* drop(node);
+      if(!detachFirst) node.element?.remove();
+    }
     let cursor=componentTools?parent.childNodes[0]||null:null;
     const projectedOrder=parent.projection?old.filter(node=>!removed.has(node)).map(node=>node.element):null;
     for (let index = 0; index < next.length; index++) {
