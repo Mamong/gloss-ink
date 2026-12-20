@@ -10,7 +10,7 @@ function createBrowserComponents(root,options={}){
  const {Error:ErrorType=Error,style=value=>String(value??''),emit:emitNative=()=>{},node:nodeFor=()=>undefined,interactive=()=>true}=options;
  const catalog=createBuiltinCatalog(),registry=createBuiltinRegistry({Error:ErrorType}),document=root.document;
  const functionalPage=createFunctionalPageNavigator(root,options);
- registry.register('functional-page-navigator',{nodeName:'div',...functionalPage});
+ registry.register('functional-page-navigator',{nodeName:catalog.nodeNames['functional-page-navigator'],...functionalPage});
  registry.register('button', createBrowserButton(root, {
    interactive: element => interactive(nodeFor(element)),
    activate: options.activateButton || (element => element.click()),

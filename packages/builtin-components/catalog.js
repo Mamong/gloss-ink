@@ -1,6 +1,49 @@
 'use strict';
 function createBuiltinCatalog(){
- const nodeNames=Object.freeze({'functional-page-navigator':'div','match-media':'div','web-view':'div',camera:'div','keyboard-accessory':'div',editor:'div','editor-portal':'div','page-meta':'div','navigation-bar':'div','root-portal':'div','page-container':'dialog','picker-view':'div','picker-view-column':'div','movable-area':'div','movable-view':'div',selection:'div',progress:'div',icon:'span',slot: 'slot', view: 'div', text: 'span', button: 'button', input: 'input', textarea: 'textarea', image: 'img', 'scroll-view': 'div', label: 'label', navigator: 'div', form:'form', 'radio-group':'div', 'checkbox-group':'div', slider:'div',picker:'div',swiper:'div','swiper-item':'div','rich-text':'div',canvas:'canvas',video:'video',map:'div',radio:'input', switch: 'input', checkbox: 'input'});
+ const nodeNames=Object.freeze({
+  'functional-page-navigator':'now-weapp-functional-page-navigator',
+  'match-media':'now-weapp-match-media',
+  'web-view':'now-weapp-web-view',
+  camera:'now-weapp-camera',
+  'keyboard-accessory':'now-weapp-keyboard-accessory',
+  editor:'now-weapp-editor',
+  'editor-portal':'now-weapp-editor-portal',
+  'page-meta':'now-weapp-page-meta',
+  'navigation-bar':'now-weapp-navigation-bar',
+  'root-portal':'now-weapp-root-portal',
+  'page-container':'dialog',
+  'picker-view':'now-weapp-picker-view',
+  'picker-view-column':'now-weapp-picker-view-column',
+  'movable-area':'now-weapp-movable-area',
+  'movable-view':'now-weapp-movable-view',
+  selection:'now-weapp-selection',
+  progress:'now-weapp-progress',
+  icon:'now-weapp-icon',
+  slot:'slot',
+  view:'now-weapp-view',
+  text:'now-weapp-text',
+  button:'now-weapp-button',
+  input:'input',
+  textarea:'textarea',
+  image:'img',
+  'scroll-view':'now-weapp-scroll-view',
+  label:'label',
+  navigator:'now-weapp-navigator',
+  form:'form',
+  'radio-group':'now-weapp-radio-group',
+  'checkbox-group':'now-weapp-checkbox-group',
+  slider:'now-weapp-slider',
+  picker:'now-weapp-picker',
+  swiper:'now-weapp-swiper',
+  'swiper-item':'now-weapp-swiper-item',
+  'rich-text':'now-weapp-rich-text',
+  canvas:'div',
+  video:'div',
+  map:'now-weapp-map',
+  radio:'input',
+  switch:'input',
+  checkbox:'input'
+ });
  const icons=Object.freeze({circle:'○',success_circle:'✓',success:'✓',success_no_circle:'✓',info:'ⓘ',info_circle:'ⓘ',warn:'!',waiting:'◷',waiting_circle:'◷',cancel:'×',clear:'×',download:'↓',search:'⌕'});
 const events = Object.freeze(['success','fail','cancel','play','pause','ended','timeupdate','loadedmetadata','waiting','progress','seeking','seeked','durationchange','fullscreenchange','markertap','callouttap','controltap','regionchange','poitap','labeltap','anchorpointtap','updated','stop','initdone','scancode','ready','statuschange','keyboardheightchange','pickstart','pickend','activeend','linktap','scrollstart','scrollend','selectionchange','keyboardcompositionstart','keyboardcompositionupdate','keyboardcompositionend','linechange','longpress','longtap','touchforcechange','tap', 'input', 'change', 'focus', 'blur', 'confirm', 'touchstart', 'touchmove', 'touchend', 'touchcancel', 'submit','reset','changing','scroll','scrolltoupper','scrolltolower','transition','animationfinish','refresherpulling','refresherrefresh','refresherrestore','refresherabort','refresherstatuschange','refresherwillrefresh','dragstart','dragging','dragend','scale','beforeenter','enter','afterenter','beforeleave','leave','afterleave','clickoverlay']);
 const common = Object.freeze(['id', 'class', 'style', 'hidden', 'hover-class','hover-stop-propagation','hover-start-time','hover-stay-time', 'animation', 'slot', 'tabindex']);

@@ -5,7 +5,7 @@ const postcss = require('postcss');
 const selectors = require('postcss-selector-parser');
 const values = require('postcss-value-parser');
 const rpxUnits = require('./rpx')();
-function createStylesheetCompiler({tags:tagNames=[]}={}){
+function createStylesheetCompiler({tags:tagNames=[],hostTags:configuredHostTags={}}={}){
 const tags = new Set(tagNames);
 const placeholderProperties=new Set(['color','font-size','font-weight','line-height']);
 function placeholderClone(rule,name){
@@ -78,9 +78,10 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
         const child = selector.clone(), nodes = child.nodes;
         let last = -1; nodes.forEach((node,index) => { if (node.type === 'combinator') last = index; });
         const leaf = nodes.slice(last + 1), target = leaf[0];
-        const projectedClass = target?.type === 'tag' && tags.has(target.value) ? 'weapp-' + target.value : target?.type === 'class' ? target.value : '';
-        if (last < 0 || !/^weapp-(?:button|navigator|input|text|view)$/.test(projectedClass) || leaf.slice(1).some(node => node.type !== 'pseudo' || node.nodes?.length)) return;
-        target.replaceWith(selectors().astSync('::slotted(.' + projectedClass + ')').nodes[0].nodes[0]); projected.push(child.toString());
+        const name = target?.type === 'tag' && tags.has(target.value) ? target.value : '';
+        const projectedClass = name ? (hostTags[name] || 'weapp-' + name) : target?.type === 'class' ? target.value : '';
+        if (last < 0 || !projectedClass || leaf.slice(1).some(node => node.type !== 'pseudo' || node.nodes?.length)) return;
+        target.replaceWith(selectors().astSync('::slotted(' + (projectedClass.startsWith('weapp-') ? '.' + projectedClass : projectedClass) + ')').nodes[0].nodes[0]); projected.push(child.toString());
       })).processSync(rule.selector);
       if (projected.length) rule.after(rule.clone({selector: projected.join(',')}));
     });
