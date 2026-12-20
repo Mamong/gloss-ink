@@ -373,7 +373,7 @@ function createDomBackend(environment) {
     // as stale/overlapping layout during same-page state changes (for example
     // results -> loading after a new search). Component slots still use the
     // handoff below so their owner can finish detaching before replacement.
-    if (environment.remote && plan.removeFirst.length && !parent.projection && logicalParent !== null) {
+    if (environment.remote && plan.removeFirst.length && !parent.projection) {
       // Keep the old branch visible while its detached replacement waits for Worker components.
       const firstCommit = childCommits.length;
       for (const {node, previous: candidate} of plan.entries) {

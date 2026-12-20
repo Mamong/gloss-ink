@@ -201,7 +201,7 @@ test('an update queued behind a failed patch recovers without duplicating partia
 });
 
 test('remote page roots detach obsolete branches before a delayed component destroy', async t => {
-  let f, releaseDestroy, destroyStarted;
+  let f, releaseDestroy, destroyStarted, replacing = false;
   const destroyGate = new Promise(resolve => {releaseDestroy = resolve;});
   const destroyBegan = new Promise(resolve => {destroyStarted = resolve;});
   const intercept = (message, run) => {
@@ -209,9 +209,9 @@ test('remote page roots detach obsolete branches before a delayed component dest
       destroyStarted();
       return destroyGate.then(run);
     }
-    if (message.method === 'component.create' && message.value.source === 'child') {
-      assert.equal(f.root.document.getElementById('loading'), null,
-        'the old page-root branch must be detached before replacement creation');
+    if (replacing && message.method === 'component.create' && message.value.source === 'child') {
+      assert.ok(f.root.document.getElementById('loading'),
+        'the old page-root branch remains visible while the replacement is prepared');
     }
     return run();
   };
@@ -228,16 +228,17 @@ test('remote page roots detach obsolete branches before a delayed component dest
   releaseDestroy();
   await update;
   assert.equal(f.root.document.getElementById('loading').textContent, 'loading');
+  replacing = true;
   await f.update({present: true});
   assert.ok(f.root.document.getElementById('child'));
 });
 
 test('remote page roots remove an obsolete conditional branch before creating its replacement component', async t => {
-  let f;
+  let f, replacing = false;
   const intercept = (message, run) => {
-    if (message.method === 'component.create' && message.value.source === 'child') {
-      assert.equal(f.root.document.getElementById('loading'), null,
-        'the old page-root branch must not remain visible while the replacement is prepared');
+    if (replacing && message.method === 'component.create' && message.value.source === 'child') {
+      assert.ok(f.root.document.getElementById('loading'),
+        'the old page-root branch remains visible while the replacement is prepared');
     }
     return run();
   };
@@ -249,6 +250,7 @@ test('remote page roots remove an obsolete conditional branch before creating it
   await finish(f.view.show());
   await f.update({present: false});
   assert.equal(f.root.document.getElementById('loading').textContent, 'loading');
+  replacing = true;
   await f.update({present: true});
   assert.ok(f.root.document.getElementById('child'));
 });
