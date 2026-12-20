@@ -1,6 +1,7 @@
 const createRpxUnits = require('./rpx');
 function createInteractiveComponents(root, options) {
   'use strict';
+  const ownerClassesFromClassName=value=>String(value??'').split(/\s+/).filter(token=>/^data-v-[a-f0-9]{8,12}$/.test(token));
   const rpxUnits = createRpxUnits();
   const document = root.document, records = new Map();
   let visible = true, disposed = false;
@@ -135,7 +136,7 @@ function createInteractiveComponents(root, options) {
     record.value.length = record.columns.length; record.height = height; record.oldSize = size;
     paintColumns(record);
     const layers=record.layers||[];record.layers=[];
-    const owner=record.element.getAttribute('data-weapp-owner');
+    const owner=ownerClassesFromClassName(record.element.className).join(' ');
     for(let index=0;index<record.columns.length;index++){
       const column=record.columns[index].element;
       column.style.paddingTop=column.style.paddingBottom=Math.max(0,(height-size)/2)+'px';
@@ -147,7 +148,7 @@ function createInteractiveComponents(root, options) {
           layer.style.backgroundSize='100% '+Math.max(0,(height-size)/2)+'px';
           if(!attrs['mask-style']){layer.style.backgroundRepeat='no-repeat';layer.style.backgroundPosition='top, bottom';}
         }else layer.style.boxSizing='content-box';
-        if(owner!==null)layer.setAttribute('data-weapp-owner',owner);
+        if(owner)layer.className+=' '+owner;
         record.element.append(layer);record.layers.push(layer);
       }
     }

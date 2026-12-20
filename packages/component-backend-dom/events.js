@@ -1,6 +1,8 @@
 'use strict';
 function createComponentViews(root, logicalEvents) {
  'use strict';
+ const ownerClass=token=>{token=String(token??'');return 'data-v-'+(/^p[a-f0-9]{12}$/.test(token)?token.slice(1):token);};
+ const replaceOwner=(value,scope)=>String(value||'').replaceAll('data-v-__NOW_OWNER__',ownerClass(scope));
  const document=root.document,owners=new WeakMap(),processed=new WeakSet(),buttonKeys=new WeakMap();let guard;
  const parent=node=>node?.parentNode||node?.parentElement;
  const children=node=>Array.from(node?.childNodes||node?.children||[]);
@@ -16,7 +18,7 @@ function createComponentViews(root, logicalEvents) {
  function move(element,target,reference){const nodes=physical(element);if(nodes.includes(reference))return;for(const node of nodes)target.insertBefore(node,reference);}
  function after(target,element){const nodes=physical(element),list=children(target);return list[list.indexOf(nodes.at(-1))+1]||null;}
  function markProjection(node,token,enabled){for(const element of physical(node.element)){if(!element?.setAttribute)continue;const tokens=new Set((element.getAttribute('data-weapp-projection')||'').split(/\s+/).filter(Boolean));if(enabled)tokens.add(token);else tokens.delete(token);if(tokens.size)element.setAttribute('data-weapp-projection',[...tokens].join(' '));else element.removeAttribute('data-weapp-projection');}}
- function css(value,id,virtual=false){value=String(value||'').replaceAll('__NOW_OWNER__',id);if(virtual)value=value.replace(/::slotted\(([^()]+)\)/g,(_whole,selector)=>selector+'[data-weapp-projection~="'+id+'"]');return value;}
+ function css(value,id,virtual=false,scope=id){value=replaceOwner(value,scope);if(virtual)value=value.replace(/::slotted\(([^()]+)\)/g,(_whole,selector)=>selector+'[data-weapp-projection~="'+id+'"]');return value;}
  const sheets=new Map(),targets=new WeakMap();
  function adoptedStyle(target,text){
   if(!text||typeof root.CSSStyleSheet!=='function'||!Array.isArray(target.adoptedStyleSheets))return null;
@@ -28,7 +30,7 @@ function createComponentViews(root, logicalEvents) {
   counts.set(entry.sheet,previous+1);entry.references++;let removed=false;
   return{get textContent(){return text;},remove(){if(removed)return;removed=true;const count=counts.get(entry.sheet)-1;if(count)counts.set(entry.sheet,count);else{counts.delete(entry.sheet);target.adoptedStyleSheets=target.adoptedStyleSheets.filter(sheet=>sheet!==entry.sheet);}if(!--entry.references)sheets.delete(text);}};
  }
- function style(target,value,id,virtual=false){const text=css(value,id,virtual),shared=adoptedStyle(target,text);if(shared)return shared;const element=document.createElement('style');element.nonce=document.querySelector?.('style[nonce]')?.nonce||document.querySelector?.('script[nonce]')?.nonce||'';element.textContent=text;target.append(element);return element;}
+ function style(target,value,id,virtual=false,scope=id){const text=css(value,id,virtual,scope),shared=adoptedStyle(target,text);if(shared)return shared;const element=document.createElement('style');element.nonce=document.querySelector?.('style[nonce]')?.nonce||document.querySelector?.('script[nonce]')?.nonce||'';element.textContent=text;target.append(element);return element;}
  function merge(...tables){const out={};for(const table of tables)for(const [name,rules]of Object.entries(table||{}))(out[name]||=[]).push(...rules);return out;}
  const ancestors=(...args)=>logicalEvents.path(...args);
  const key=binding=>logicalEvents.key(binding);

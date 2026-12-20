@@ -1,12 +1,13 @@
 "use strict";
 function createBrowserAttributes(options){
  const {root,Error:ErrorType=Error,textInputs={value:()=>false},string=value=>value==null?'':String(value),style=value=>string(value),classNames=value=>string(value),asset=()=>{throw new ErrorType('缺少资源解析接口',{code:'INVALID_ARGUMENT'});},remoteImages=new Map(),deferImage=()=>false,schedule=()=>{},live=()=>true,registry,canvasTransfer,accessibility,owner}=options;
+ const ownerClass=token=>{token=String(token);return 'data-v-'+(/^p[a-f0-9]{12}$/.test(token)?token.slice(1):token);};
+ const ownerClasses=value=>String(value??'').trim().split(/\s+/).filter(Boolean).map(ownerClass);
  const environment={canvasTransfer};
   function attributes(element, old, node) {
     const next = node.attrs;accessibility?.validate(next);
-    if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.className='weapp-'+node.tag+(next.class?' '+classNames(next.class):'');return;}
-    if(owner!==undefined)element.setAttribute('data-weapp-owner',owner);
-    element.className = 'weapp-' + node.tag + (next.class ? ' ' + classNames(next.class) : '');
+    if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.className=[node.tag==='button'?'':'weapp-'+node.tag,next.class&&classNames(next.class),...ownerClasses(owner)].filter(Boolean).join(' ');return;}
+    element.className = [node.tag==='button'?'':'weapp-'+node.tag,next.class&&classNames(next.class),...ownerClasses(owner)].filter(Boolean).join(' ');
     for (let name of new Set([...Object.keys(old || {}), ...Object.keys(next)])) {
       if(node.tag==='web-view'&&name==='src')continue;
       const value = next[name];if(accessibility&&(name.startsWith('aria-')||name==='tabindex'))continue;if(node.tag==='picker'&&['mode','range','range-key','value','start','end','fields','disabled'].includes(name))continue; if (name === 'animation') continue; if (name === 'class' || Object.is(old?.[name], value) && !(name==='src'&&/^(?:(?:nowfile|nowsaved):|https:)\/\//.test(String(value))) && !node.forced?.includes(name)) continue;
@@ -82,7 +83,17 @@ function createBrowserAttributes(options){
         }
         continue;
       }
-      if (['type', 'plain', 'loading'].includes(name) && node.tag === 'button') { element.setAttribute('data-weapp-' + name, string(value)); continue; }
+      if (name === 'type' && node.tag === 'button') {
+        if (value == null || value === false) element.removeAttribute('type');
+        else element.setAttribute('type', string(value));
+        continue;
+      }
+      if (['plain', 'loading'].includes(name) && node.tag === 'button') {
+        const attribute = 'data-weapp-' + name;
+        if (value == null || value === false) element.removeAttribute(attribute);
+        else element.setAttribute(attribute, string(value));
+        continue;
+      }
       if (name === 'type' && node.tag === 'input') { element.type = ['digit', 'idcard'].includes(value) ? 'text' : value || 'text'; if (value === 'digit') element.setAttribute('inputmode', 'decimal'); continue; }
       if (name === 'password') { if (value) element.type = 'password'; else if (old?.password) element.type = string(next.type || 'text'); continue; }
       if (name === 'maxlength' && Number(value) < 0) { element.removeAttribute('maxlength'); continue; }

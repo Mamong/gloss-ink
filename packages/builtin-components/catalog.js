@@ -1,6 +1,9 @@
 'use strict';
 function createBuiltinCatalog(){
  const nodeNames=Object.freeze({
+  // Virtual built-ins use a stable host element so compiled WXSS can target the
+  // actual output element directly. Native-capability controls keep their
+  // semantic element because input, form, media and canvas behavior depends on it.
   'functional-page-navigator':'now-weapp-functional-page-navigator',
   'match-media':'now-weapp-match-media',
   'web-view':'now-weapp-web-view',

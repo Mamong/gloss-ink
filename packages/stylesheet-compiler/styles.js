@@ -5,6 +5,10 @@ const postcss = require('postcss');
 const selectors = require('postcss-selector-parser');
 const values = require('postcss-value-parser');
 const rpxUnits = require('./rpx')();
+const ownerSelector = token => {
+  token = String(token);
+  return '.data-v-' + (/^p[a-f0-9]{12}$/.test(token) ? token.slice(1) : token);
+};
 function createStylesheetCompiler({tags:tagNames=[],hostTags:configuredHostTags={}}={}){
 const tags = new Set(tagNames);
 const placeholderProperties=new Set(['color','font-size','font-weight','line-height']);
@@ -15,6 +19,7 @@ function placeholderClone(rule,name){
 }
 function compile(entries, read, asset, diagnostic, scope, customTags = [], settings = {}) {
   const origins = new WeakMap(), tagSelectors = new Map();
+  const hostTags = Object.freeze({button:'now-weapp-button', ...configuredHostTags});
   // In the app stylesheet, selectors for built-in types that do not name a
   // scoped class can also match controls inside component templates.
   function isGlobalType(selector) {
@@ -79,7 +84,7 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
         let last = -1; nodes.forEach((node,index) => { if (node.type === 'combinator') last = index; });
         const leaf = nodes.slice(last + 1), target = leaf[0];
         const name = target?.type === 'tag' && tags.has(target.value) ? target.value : '';
-        const projectedClass = name ? (hostTags[name] || 'weapp-' + name) : target?.type === 'class' ? target.value : '';
+        const projectedClass = name ? (name === 'button' ? (hostTags[name] || 'now-weapp-button') : 'weapp-' + name) : target?.type === 'class' ? target.value : '';
         if (last < 0 || !projectedClass || leaf.slice(1).some(node => node.type !== 'pseudo' || node.nodes?.length)) return;
         target.replaceWith(selectors().astSync('::slotted(' + (projectedClass.startsWith('weapp-') ? '.' + projectedClass : projectedClass) + ')').nodes[0].nodes[0]); projected.push(child.toString());
       })).processSync(rule.selector);
@@ -114,10 +119,10 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
             return;
           }
           // The class tests membership. The always-matching :is() adds only the original type weight.
-          if (!tagSelectors.has(name)) tagSelectors.set(name, selectors().astSync(':is(*,wx-' + name + '):where(.weapp-' + name + ')').first.nodes);
+          if (!tagSelectors.has(name)) tagSelectors.set(name, selectors().astSync(hostTags[name] || ':is(*,wx-' + name + '):where(.weapp-' + name + ')').first.nodes);
           const mapped = tagSelectors.get(name).map(node => node.clone());
           mapped[0].spaces.before = node.spaces.before;
-          mapped[1].spaces.after = node.spaces.after;
+          mapped.at(-1).spaces.after = node.spaces.after;
           node.replaceWith(...mapped);
         })).processSync(rule.selector);
       } catch (error) { diagnostic('error', 'WXSS_SELECTOR', file, rule.source.start.offset, error.message); }
@@ -163,22 +168,22 @@ function externalRules(css,owner) {
   return result;
 }
 function scopeOwnerSelector(selector, owner) {
-  let compound = [];
-  function flush() {
-    if (!compound.length) return;
-    if (!compound.some(node => node.type === 'pseudo' && /^::?host(?:-context)?$|^::slotted$/.test(node.value))) {
-      const attribute = selectors().astSync(':where([data-weapp-owner~="' + owner + '"])').first.first;
-      const pseudo = compound.find(node => node.type === 'pseudo' && node.value.startsWith('::'));
-      if (pseudo) selector.insertBefore(pseudo, attribute);
-      else selector.insertAfter(compound.at(-1), attribute);
-    }
-    compound = [];
+  // Ownership is a property of the element matched by a rule. Scoping every
+  // compound (`.a:scope .b:scope`) made generated WXSS needlessly long and
+  // increased the number of selector operations in the browser. The rightmost
+  // compound is sufficient: a foreign component element cannot satisfy the
+  // target marker, while descendants projected back to the page retain their
+  // declaring owner.
+  let start = 0;
+  for (let index = 0; index < selector.nodes.length; index++) {
+    if (selector.nodes[index].type === 'combinator') start = index + 1;
   }
-  for (const node of [...selector.nodes]) {
-    if (node.type === 'combinator') flush();
-    else compound.push(node);
-  }
-  flush();
+  const compound = selector.nodes.slice(start);
+  if (!compound.length || compound.some(node => node.type === 'pseudo' && /^::?host(?:-context)?$|^::slotted$/.test(node.value))) return;
+  const marker = selectors().astSync(ownerSelector(owner)).first.first;
+  const pseudo = compound.find(node => node.type === 'pseudo' && node.value.startsWith('::'));
+  if (pseudo) selector.insertBefore(pseudo, marker);
+  else selector.insertAfter(compound.at(-1), marker);
 }
 function owned(css, owner) {
   const root = postcss.parse(css);

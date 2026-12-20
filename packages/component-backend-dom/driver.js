@@ -3,6 +3,8 @@ const createRpxUnits = require('./rpx');
 function createDomBackend(environment) {
   'use strict';
   const rpxUnits = createRpxUnits();
+  const ownerClass = token => { token=String(token); return 'data-v-' + (/^p[a-f0-9]{12}$/.test(token) ? token.slice(1) : token); };
+  const ownerClasses = value => String(value ?? '').trim().split(/\s+/).filter(Boolean).map(ownerClass);
   const {root,Error:ErrorType=Error,trackCommit,config,customEvents,viewProtocol,instances,visual,metrics}=environment;
   let formScope=0,nextView=0;
   const accessibility=config.accessibility?.(root,{Error:ErrorType});
@@ -48,7 +50,7 @@ function createDomBackend(environment) {
   function createView(instanceId, route, placement) {
   const document = root.document, mount = placement?.mount || document.createElement('section');
   if (!placement) {
-    mount.className = 'weapp-page'; mount.setAttribute('data-weapp-route', route);
+    mount.className = ['weapp-page', ...ownerClasses(config.styleTokens[route])].join(' '); mount.setAttribute('data-weapp-route', route);
     document.getElementById('weapp-root').append(mount); visual.attachPage(instanceId,mount);
   }
   const releasePageStyle=!placement&&config.pageResources?config.pageResources.acquire(config.pageEntries[route]):null;
@@ -84,12 +86,13 @@ function createDomBackend(environment) {
   }
 
   const virtual=!!placement?.virtual,pageRoute=placement?.pageRoute||route,styleRoot=placement?.styleRoot||document.head||document.body,ownedStyles=[];
-  if(componentTools&&!placement)mount.setAttribute('data-weapp-owner',config.styleTokens[route]+' '+instanceId);
+  const scopeId = config.componentOptions?.[route]?.scopeId || config.styleTokens[route];
+
   let sharedPageStyle;
   function refreshSharedStyles(){
     if(!componentTools||disposed)return;
     if(!placement){const shared=Object.values(config.sharedStyleRules||{}).flat().join('\n');sharedPageStyle?.remove();sharedPageStyle=shared?componentTools.style(styleRoot,shared,config.styleTokens[route]):null;}
-    else if(placement.sharedStyle){const isolation=config.componentOptions?.[route]?.styleIsolation||'isolated';if(isolation!=='isolated')placement.sharedStyle.textContent=componentTools.css(Object.values(componentTools.merge(config.externalStyleRules[pageRoute],config.sharedStyleRules)).flat().join('\n'),instanceId,virtual);}
+    else if(placement.sharedStyle){const isolation=config.componentOptions?.[route]?.styleIsolation||'isolated';if(isolation!=='isolated')placement.sharedStyle.textContent=componentTools.css(Object.values(componentTools.merge(config.externalStyleRules[pageRoute],config.sharedStyleRules)).flat().join('\n'),instanceId,virtual,scopeId);}
   }
 
   const queryTools=config.selectorQuery();
@@ -125,7 +128,7 @@ function createDomBackend(environment) {
   const textInputs=config.textInput(root,{Error:ErrorType,scope:instanceId,styleRoot,style,classes:classNames,accessoryHeight:element=>keyboardAccessories?.height(element)||0,live:node=>interactions.live(node),emit:emitNative,invalidate:node=>port.receiver.invalidateInput(node.viewNodeId),height:node=>{const match=/(?:^|;)\s*height\s*:\s*([^;]+)/i.exec(style(node.attrs.style,node.origin));return match?match[1]:'';}});
   const pageMeta=placement?undefined:config.pageMeta?.(root,{mount,Error:ErrorType,style,emit:emitNative,send:value=>request('page.meta',value),live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible()});
   const projection=config.projectionPlanner();
-  const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,activateButton:eventTools.activateButton,canvasTransfer:environment.canvasTransfer,accessibility,owner:componentTools?(placement?'':config.styleTokens[route]+' ')+instanceId:undefined});
+  const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,activateButton:eventTools.activateButton,canvasTransfer:environment.canvasTransfer,accessibility,owner:componentTools?scopeId:undefined});
   const attributes=builtins.attributes;
   const template = templateFor(route);
   function normalizedPath(path) {
@@ -259,7 +262,7 @@ function createDomBackend(environment) {
         const isVirtual=!!descriptor.options?.virtualHost;if(isVirtual!==!!element.virtualRange)throw new Error('组件结构选项与静态声明不一致');
         const shadow=isVirtual?styleRoot:element.attachShadow({mode:'open'}),container=isVirtual?element:document.createElement('div');
         let css,externalStyle,sharedStyle;
-        if(componentTools){sharedStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);css=componentTools.style(shadow,isVirtual?config.componentScopedStyles[id]:config.componentStyles[id],descriptor.id,isVirtual);externalStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);}
+        if(componentTools){sharedStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);css=componentTools.style(shadow,isVirtual?config.componentScopedStyles[id]:config.componentStyles[id],descriptor.id,isVirtual,config.componentOptions?.[id]?.scopeId || id);externalStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);}
         else{css=document.createElement('style');externalStyle=document.createElement('style');css.nonce=document.querySelector?.('style[nonce]')?.nonce||document.querySelector?.('script[nonce]')?.nonce||'';externalStyle.nonce=css.nonce;css.textContent=config.componentStyles[id];shadow.append(css,externalStyle);}
         if(!isVirtual){container.className='weapp-component-root';shadow.append(container);}
         const parking=isVirtual?componentTools.range():element;if(isVirtual)parking.projection=true;
@@ -388,7 +391,13 @@ function createDomBackend(environment) {
     // Detaching first preserves the same cleanup order while making the visible
     // tree reflect the new branch immediately.
     for(const node of plan.removeFirst){
-      const detachFirst=environment.remote && !parent.projection && logicalParent===null;
+      // Non-projected DOM containers are visible layout surfaces too. A keyed
+      // list replacement (for example, changing a search-result page) keeps the
+      // result grid itself, but replaces every book-card child. Waiting for each
+      // old component.destroy acknowledgement leaves old and new cards in the
+      // same layout pass. Detach all ordinary containers before asynchronous
+      // cleanup; projected slot ownership still uses the handoff path above.
+      const detachFirst=environment.remote && !parent.projection;
       if(detachFirst) node.element?.remove();
       yield* drop(node);
       if(!detachFirst) node.element?.remove();
@@ -493,7 +502,7 @@ function createDomBackend(environment) {
     if(virtual)componentTools.move(current.element,placement.parking,null);
   }
   function project(nodes){const keep=new Set(nodes.map(node=>node.element));for(const record of slotNodes.values())for(const node of record.assigned)if(!keep.has(node.element))releaseProjection(node,record.node);projection.prepare(nodes);projectedNodes=nodes;slotNodes.clear();}
-  function setExternal(classes, rules) { externalClasses = classes; inheritedRules = rules; const css = [...new Set(Object.values(rules).flat())].join('\n'); if (placement?.externalStyle && placement.externalStyle.textContent !== css) placement.externalStyle.textContent = componentTools?componentTools.css(css,instanceId,virtual):css; }
+  function setExternal(classes, rules) { externalClasses = classes; inheritedRules = rules; const css = [...new Set(Object.values(rules).flat())].join('\n'); if (placement?.externalStyle && placement.externalStyle.textContent !== css) placement.externalStyle.textContent = componentTools?componentTools.css(css,instanceId,virtual,scopeId):css; }
   function refreshControls(){interactions.flush();pickerControls?.flush();for(const record of components.values())record.view.refreshControls();}
   function visibility(value){
     desiredVisibility=value;
