@@ -1,4 +1,3 @@
-@layer now-weapp-defaults {
 :root { --weapp-rpx: calc(100vw / 750); }
 html, body { margin: 0; min-height: 100%; width: 100%; }
 body { font-size: 16px; }
@@ -277,4 +276,3 @@ input.weapp-switch[data-weapp-switch-type="checkbox"]:checked::after { content:"
 :where([data-weui-theme="dark"]) .weapp-editor-content ul>li::before {background-color:currentColor;}
 :where([data-weui-theme="dark"]) .weapp-editor-image-tools {background:var(--weapp-editor-tools-background,#303033);}
 :where([data-weui-theme="dark"]) .weapp-navigator.navigator-hover {background-color:var(--weapp-navigator-hover,rgba(255,255,255,.1));}
-}
