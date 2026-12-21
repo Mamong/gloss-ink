@@ -90,23 +90,17 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
       })).processSync(rule.selector);
       if (projected.length) rule.after(rule.clone({selector: projected.join(',')}));
     });
-    const appTypeScope = settings.appTypeScope && file === 'app.wxss' ? settings.appTypeScope : null;
     const onlyGlobalTypes = settings.onlyGlobalTypes === true;
     root.walkRules(rule => {
       if (rule.parent.type === 'atrule' && /keyframes$/i.test(rule.parent.name)) return;
       try {
-        if (appTypeScope || onlyGlobalTypes) {
+        // app.wxss is global. Do not add a page/component owner here; the
+        // destination style root and component styleIsolation determine whether
+        // the rule can cross a component boundary. This pass only extracts the
+        // built-in type rules needed inside a native component root.
+        if (onlyGlobalTypes) {
           rule.selector = selectors(tree => tree.each(selector => {
-            if (isGlobalType(selector)) {
-              if (appTypeScope) {
-                selector.prepend(selectors.combinator({value:' '}));
-                selector.prepend(selectors().astSync(':where(' + appTypeScope + ')').first.first);
-              }
-            } else if (onlyGlobalTypes) {
-              selector.remove();
-            } else {
-              scopeOwnerSelector(selector, settings.owner);
-            }
+            if (!isGlobalType(selector)) selector.remove();
           })).processSync(rule.selector);
           if (!rule.selector) { rule.remove(); return; }
         }
@@ -144,7 +138,7 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
       });
       declaration.value = tree.toString();
     });
-    if(settings.owner&&!appTypeScope)return postcss.parse(owned(root.toString(),settings.owner));
+    if(settings.owner)return postcss.parse(owned(root.toString(),settings.owner));
     return root;
   }
   return entries.map(file => load(file).toString()).join('\n');
