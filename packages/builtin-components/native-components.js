@@ -50,7 +50,7 @@ function createNativeComponents(root,options) {
   const p=record.props;if(!visible||!options.live()||!p['refresher-enabled']||!p['scroll-y']||record.refreshing)return;
   // A nested scroller owns its own gesture even while the event bubbles to an ancestor.
   for(let target=event.target;target&&target!==record.element&&target!==record.owner;target=target.parentElement){
-   if(target.className?.split(/\s+/).includes('weapp-scroll-view'))return;
+   if(target.matches?.('now-weapp-scroll-view'))return;
   }
   if(event.type.startsWith('pointer')&&event.pointerType==='touch')return;
   const point=event.touches?.[0]||event.changedTouches?.[0]||event;
@@ -69,7 +69,7 @@ function createNativeComponents(root,options) {
   if(phase==='start'){record.edgePoint=point?{x:point.clientX,y:point.clientY}:null;return;}
   const previous=record.edgePoint;if(phase!=='move'||!point){record.edgePoint=null;return;}record.edgePoint={x:point.clientX,y:point.clientY};
   if(!previous||record.props.bounces!==false||!visible||!options.live())return;
-  for(let node=event.target;node&&node!==record.element&&node!==record.owner;node=node.parentElement)if(String(node.className||'').split(/\s+/).includes('weapp-scroll-view'))return;
+  for(let node=event.target;node&&node!==record.element&&node!==record.owner;node=node.parentElement)if(node.matches?.('now-weapp-scroll-view'))return;
   const e=record.element,dx=point.clientX-previous.x,dy=point.clientY-previous.y,vertical=record.props['scroll-y']&&Math.abs(dy)>=Math.abs(dx),horizontal=record.props['scroll-x']&&Math.abs(dx)>Math.abs(dy);
   if((vertical&&((dy>0&&e.scrollTop<=0)||(dy<0&&e.scrollTop+e.clientHeight>=e.scrollHeight))||horizontal&&((dx>0&&e.scrollLeft<=0)||(dx<0&&e.scrollLeft+e.clientWidth>=e.scrollWidth)))&&event.cancelable)event.preventDefault();
  }

@@ -84,9 +84,9 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
         let last = -1; nodes.forEach((node,index) => { if (node.type === 'combinator') last = index; });
         const leaf = nodes.slice(last + 1), target = leaf[0];
         const name = target?.type === 'tag' && tags.has(target.value) ? target.value : '';
-        const projectedClass = name ? (name === 'button' ? (hostTags[name] || 'now-weapp-button') : 'weapp-' + name) : target?.type === 'class' ? target.value : '';
+        const projectedClass = name ? (hostTags[name] || '.weapp-' + name) : target?.type === 'class' ? target.value : '';
         if (last < 0 || !projectedClass || leaf.slice(1).some(node => node.type !== 'pseudo' || node.nodes?.length)) return;
-        target.replaceWith(selectors().astSync('::slotted(' + (projectedClass.startsWith('weapp-') ? '.' + projectedClass : projectedClass) + ')').nodes[0].nodes[0]); projected.push(child.toString());
+        target.replaceWith(selectors().astSync('::slotted(' + (projectedClass.startsWith('.') || /^[a-z]/i.test(projectedClass) ? projectedClass : '.' + projectedClass) + ')').nodes[0].nodes[0]); projected.push(child.toString());
       })).processSync(rule.selector);
       if (projected.length) rule.after(rule.clone({selector: projected.join(',')}));
     });
@@ -109,7 +109,7 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
           if (name !== 'page' && !tags.has(name) && !customTags.includes(name)) return;
           if (node.parent.parent?.value === '::slotted') {
             // The virtual host projection adapter consumes a single class selector here.
-            node.replaceWith(selectors.className({value:'weapp-' + name}));
+            const projected = hostTags[name] || '.weapp-' + name; node.replaceWith(...selectors().astSync(projected).first.nodes.map(item => item.clone()));
             return;
           }
           // The class tests membership. The always-matching :is() adds only the original type weight.

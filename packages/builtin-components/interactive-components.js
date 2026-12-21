@@ -158,7 +158,7 @@ function createInteractiveComponents(root, options) {
 
   function bounds(record, x, y, loose = false) {
     const element = record.element, area = element.parentElement;
-    if (!area || !area.className?.split(/\s+/).includes('weapp-movable-area')) fail('movable-view必须是movable-area直接子项');
+    if (!area || !area.matches?.('now-weapp-movable-area')) fail('movable-view必须是movable-area直接子项');
     const css=root.getComputedStyle?.(area)||{},padding=key=>parseFloat(css[key])||0;
     const width = dimension(area, 'width', 10)-padding('paddingLeft')-padding('paddingRight'), height = dimension(area, 'height', 10)-padding('paddingTop')-padding('paddingBottom');
     const ew = (element.offsetWidth||dimension(element,'width',10)) * record.scale, eh = (element.offsetHeight||dimension(element,'height',10)) * record.scale;

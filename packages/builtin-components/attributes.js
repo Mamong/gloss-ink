@@ -6,8 +6,8 @@ function createBrowserAttributes(options){
  const environment={canvasTransfer};
   function attributes(element, old, node) {
     const next = node.attrs;accessibility?.validate(next);
-    if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.className=[node.tag==='button'?'':'weapp-'+node.tag,next.class&&classNames(next.class),...ownerClasses(owner)].filter(Boolean).join(' ');return;}
-    element.className = [node.tag==='button'?'':'weapp-'+node.tag,next.class&&classNames(next.class),...ownerClasses(owner)].filter(Boolean).join(' ');
+    if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.setAttribute('data-now-component',node.tag);element.className=[next.class&&classNames(next.class),...ownerClasses(owner)].filter(Boolean).join(' ');return;}
+    element.setAttribute('data-now-component',node.tag);element.className = [next.class&&classNames(next.class),...ownerClasses(owner)].filter(Boolean).join(' ');
     for (let name of new Set([...Object.keys(old || {}), ...Object.keys(next)])) {
       if(node.tag==='web-view'&&name==='src')continue;
       const value = next[name];if(accessibility&&(name.startsWith('aria-')||name==='tabindex'))continue;if(node.tag==='picker'&&['mode','range','range-key','value','start','end','fields','disabled'].includes(name))continue; if (name === 'animation') continue; if (name === 'class' || Object.is(old?.[name], value) && !(name==='src'&&/^(?:(?:nowfile|nowsaved):|https:)\/\//.test(String(value))) && !node.forced?.includes(name)) continue;
