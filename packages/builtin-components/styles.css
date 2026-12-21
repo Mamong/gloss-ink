@@ -276,3 +276,94 @@ now-weapp-functional-page-navigator:focus-visible { outline: 2px solid currentCo
 :where([data-weui-theme="dark"]) .weapp-editor-content ul>li::before {background-color:currentColor;}
 :where([data-weui-theme="dark"]) .weapp-editor-image-tools {background:var(--weapp-editor-tools-background,#303033);}
 :where([data-weui-theme="dark"]) now-weapp-navigator.navigator-hover {background-color:var(--weapp-navigator-hover,rgba(255,255,255,.1));}
+
+/* WeChat platform defaults. */
+html, body { margin: 0; min-height: 100%; width: 100%; height: 100%; user-select: none; -webkit-user-select: none; }
+body { overflow-x: hidden; }
+body { font-size: 16px; }
+now-weapp-button { position:relative;display:block;box-sizing:border-box;width:184px;max-width:100%;padding:8px 24px;margin:0 auto;border:0;border-radius:4px;background:#f8f8f8;color:#000;font:inherit;font-size:17px;font-weight:700;line-height:1.411764705882353;text-align:center;text-decoration:none;white-space:normal;overflow:hidden;cursor:pointer;-webkit-tap-highlight-color:transparent; }
+now-weapp-button::after { content:"";position:absolute;inset:0;width:200%;height:200%;box-sizing:border-box;border:1px solid rgba(0,0,0,.2);border-radius:10px;transform:scale(.5);transform-origin:0 0;pointer-events:none; }
+now-weapp-button[type="warn"] { background:#e64340;color:#fff; }
+now-weapp-button[data-weapp-plain="true"][type="warn"] { color:#e64340;border-color:#e64340; }
+now-weapp-button[type="warn"]:not([disabled]):active { background:#ce3c39;color:rgba(255,255,255,.6); }
+now-weapp-button[type="primary"]:not([disabled]):active { background:#06ad56;color:rgba(255,255,255,.6); }
+now-weapp-button:not([type="primary"]):not([type="warn"]):not([disabled]):active { background:#dedede; }
+now-weapp-button[disabled] { color:rgba(255,255,255,.6);opacity:1;cursor:default; }
+now-weapp-button[disabled]:not([type]), now-weapp-button[disabled][type="default"] { background:#fafafa;color:rgba(0,0,0,.18); }
+now-weapp-button[disabled][type="primary"] { background:#9ed99d;color:rgba(255,255,255,.6); }
+now-weapp-button[disabled][type="warn"] { background:#ec8b89;color:rgba(255,255,255,.6); }
+now-weapp-button[data-weapp-plain="true"]::after { border-width:0; }
+now-weapp-button[data-weapp-plain="true"]:not([disabled]):active { background:transparent; }
+now-weapp-button[data-weapp-plain="true"][disabled] { background:transparent;color:rgba(0,0,0,.2);border-color:rgba(0,0,0,.2); }
+now-weapp-button[data-weapp-loading="true"][type="primary"] { color:rgba(255,255,255,.6);background:#179b16; }
+now-weapp-button[data-weapp-loading="true"][type="primary"][data-weapp-plain="true"] { color:#1aad19;background:transparent; }
+now-weapp-button[data-weapp-loading="true"][type="default"] { color:rgba(0,0,0,.6);background:#dedede; }
+now-weapp-button[data-weapp-loading="true"][type="default"][data-weapp-plain="true"] { color:#353535;background:transparent; }
+now-weapp-button[data-weapp-loading="true"][type="warn"] { color:rgba(255,255,255,.6);background:#ce3c39; }
+now-weapp-button[data-weapp-loading="true"][type="warn"][data-weapp-plain="true"] { color:#e64340;background:transparent; }
+.weapp-image { display: inline-block; max-width: 100%; object-fit: fill; vertical-align: middle; overflow: hidden; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+now-weapp-scroll-view { position: relative; width: 100%; overflow: visible; -webkit-overflow-scrolling: touch; }
+now-weapp-swiper {display:block;width:100%;height:150px;position:relative;overflow:hidden;}
+now-weapp-swiper-item {display:block;box-sizing:border-box;flex:0 0 100%;min-width:0;min-height:0;overflow:hidden;}
+now-weapp-swiper-item[hidden] {display:none;}
+now-weapp-button.button-hover { filter:none;background:rgba(0,0,0,.1); }
+now-weapp-button.button-hover[type="primary"] { background:#179b16; }
+now-weapp-button.button-hover[type="default"] { background:#dedede; }
+now-weapp-button.button-hover[type="warn"] { background:#ce3c39; }
+now-weapp-button.button-hover[data-weapp-plain="true"] { background:transparent; }
+now-weapp-navigator.navigator-hover { background-color: rgba(0,0,0,.1); opacity:.7; }
+input.weapp-switch,input.weapp-checkbox,input.weapp-radio {-webkit-tap-highlight-color:transparent;}
+input.weapp-switch:disabled { opacity:.3; cursor:default; }
+input.weapp-checkbox:disabled,input.weapp-radio:disabled { opacity:1; background:#e1e1e1; border-color:#d1d1d1; }
+input.weapp-checkbox:checked:disabled,input.weapp-radio:checked:disabled { background:#e1e1e1; }
+now-weapp-picker-view-column{position:relative;flex:1 1 0;min-width:0;height:100%;overflow:hidden;scrollbar-width:none;}
+now-weapp-picker-view-column>[role="option"]{display:flex;align-items:center;justify-content:center;height:var(--weapp-picker-row-height,34px);min-height:var(--weapp-picker-row-height,34px);box-sizing:border-box;color:inherit;}
+input.weapp-switch:disabled { opacity:.3; }
+input.weapp-checkbox:disabled,input.weapp-radio:disabled { opacity:1;background:#e1e1e1;border-color:#d1d1d1; }
+input.weapp-checkbox:checked:disabled::after,input.weapp-radio:checked:disabled::after { border-color:#adadad; }
+.weapp-input,.weapp-textarea { box-sizing:content-box;color:inherit;border:0;outline:none;padding:0;margin:0;background:transparent;-webkit-tap-highlight-color:transparent; }
+.weapp-input { display:block;height:1.4rem;min-height:1.4rem;font-family:UICTFontTextStyleBody;line-height:1.4rem;white-space:nowrap;overflow:hidden;text-overflow:clip; }
+.weapp-textarea { display:block;width:300px;height:150px;min-height:0;line-height:1.2;resize:none;overflow:hidden; }
+now-weapp-slider:has(input[type=range]:disabled) .weapp-slider-fill { background:#ccc; }
+now-weapp-slider:has(input[type=range]:disabled) .weapp-slider-thumb { background:#fff;border:1px solid #ccc;box-shadow:none; }
+now-weapp-slider:has(input[type=range]:disabled) output { color:#aaa; }
+now-weapp-progress { min-width:0; }
+now-weapp-progress>div { flex:1;min-width:0; }
+now-weapp-progress>div>div { display:block;min-width:0; }
+now-weapp-progress>span { font-size:16px;user-select:none;-webkit-user-select:none; }
+.weapp-image { width:320px;height:240px;max-width:none;vertical-align:baseline;overflow:hidden; }
+.weapp-image > img { display:block;max-width:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none; }
+.weapp-canvas { position:relative;display:block;width:300px;height:150px;max-width:none;overflow:visible;background:transparent;-webkit-user-select:none;user-select:none; }
+.weapp-video { display:inline-block;position:relative;width:300px;height:225px;line-height:0;overflow:hidden;z-index:0;background:#000;-webkit-user-select:none;user-select:none; }
+.weapp-video-plane { display:block;width:100%;height:100%;object-fit:contain; }
+.weapp-video-progress-container:focus-visible { outline:2px solid #fff;outline-offset:-2px;border-radius:2px; }
+now-weapp-navigator.navigator-hover { background-color:rgba(0,0,0,.1); opacity:.7; }
+.weapp-scroll-port {position:relative;width:100%;height:100%;overflow:hidden;}
+:where([data-weui-theme="dark"]) now-weapp-navigator.navigator-hover {background-color:var(--weapp-navigator-hover,rgba(255,255,255,.1));opacity:.7;}
+@media (prefers-reduced-motion: reduce) { now-weapp-button[data-weapp-loading="true"]::before { animation: none; } }
+
+/* Typed loading states retain their button type while disabled. */
+now-weapp-button[data-weapp-loading="true"][disabled][type="primary"] {
+  background:#179b16;
+  color:rgba(255,255,255,.6);
+}
+now-weapp-button[data-weapp-loading="true"][disabled][type="primary"][data-weapp-plain="true"] {
+  background:transparent;
+  color:#1aad19;
+}
+now-weapp-button[data-weapp-loading="true"][disabled][type="default"] {
+  background:#dedede;
+  color:rgba(0,0,0,.6);
+}
+now-weapp-button[data-weapp-loading="true"][disabled][type="default"][data-weapp-plain="true"] {
+  background:transparent;
+  color:#353535;
+}
+now-weapp-button[data-weapp-loading="true"][disabled][type="warn"] {
+  background:#ce3c39;
+  color:rgba(255,255,255,.6);
+}
+now-weapp-button[data-weapp-loading="true"][disabled][type="warn"][data-weapp-plain="true"] {
+  background:transparent;
+  color:#e64340;
+}
