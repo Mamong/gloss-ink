@@ -50,7 +50,7 @@ function createDomBackend(environment) {
   function createView(instanceId, route, placement) {
   const document = root.document, mount = placement?.mount || document.createElement('section');
   if (!placement) {
-    mount.className = ['weapp-page', ...ownerClasses(config.styleTokens[route])].join(' '); mount.setAttribute('data-weapp-route', route);
+    mount.className = ownerClasses(config.styleTokens[route]).join(' '); mount.setAttribute('is', route);
     document.getElementById('weapp-root').append(mount); visual.attachPage(instanceId,mount);
   }
   const releasePageStyle=!placement&&config.pageResources?config.pageResources.acquire(config.pageEntries[route]):null;
@@ -104,8 +104,20 @@ function createDomBackend(environment) {
   const request=(method,value)=>instances.request({version:1,ownerId:instanceId,method,...(value===undefined?{}:{value})});
   let treeRevision=0,pendingRelationMoves=[],confirmedTree=null;
   const elements = new WeakMap();
+  // Native controls need physical visibility, not the logical event path's
+  // receiver bit. A component can be created while its already-visible page
+  // is being shown, so the ancestor receiver may commit one render later even
+  // though the DOM is connected and not hidden. Keep lifecycle gating here via
+  // the backend's intended visibility plus the actual DOM ancestor state.
+  function physicallyLive(element){
+    if(!element?.isConnected)return false;
+    for(let current=element;current;current=current.parentElement||current.getRootNode?.().host||current.host){
+      if(current.hidden===true||current.inert===true||current.style?.display==='none'||current.style?.visibility==='hidden')return false;
+    }
+    return true;
+  }
   const webViewControls=config.webViewRuntime?.(root,{Error:ErrorType,request});
-  const cameraControls=config.cameraRuntime?.(root,{Error:ErrorType,live:element=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible()&&interactions.live(elements.get(element)),host:(method,value)=>request('camera.host',{method,value}),emit:emitNative});
+  const cameraControls=config.cameraRuntime?.(root,{Error:ErrorType,live:element=>!disposed&&desiredVisibility&&!mount.hidden&&!mount.inert&&physicallyLive(element),host:(method,value)=>request('camera.host',{method,value}),emit:emitNative});
   const findControl=(tag,id)=>[...viewElements.values()].find(element=>{const node=elements.get(element);return node?.tag===tag&&String(node.attrs?.id||'')===String(id)&&element.isConnected;});
   const videoControls=config.videoRuntime?.(root,{Error:ErrorType,find:id=>findControl('video',id),live:element=>interactions.live(elements.get(element))});
   const mapControls=config.mapRuntime?.(root,{Error:ErrorType,find:id=>findControl('map',id),node:element=>elements.get(element),live:element=>interactions.live(elements.get(element)),emit:emitNative});
@@ -299,6 +311,16 @@ function createDomBackend(environment) {
       // Projection and external styles can change the child tree independently of its data.
       const reuse = !old?.children?.length && !next.children.length && !record.externalClasses.length;
       const receipt=record.view.render(reuse);if(metrics)metrics.componentRenders=(metrics.componentRenders||0)+1;if(receipt&&!receipt.settled)childCommits.push(receipt.done);
+      // A component may be created during its already-visible page's first
+      // render, before the page-level visibility pass has seen it. Propagate
+      // the current visibility after its initial render so controls guarded by
+      // the view receiver (camera, picker, etc.) can become live immediately.
+      if(desiredVisibility){
+        const visibilityReceipt=record.view.visibility(true);
+        const ready=visibilityReceipt?.done||receipt?.done;
+        if(ready)childCommits.push(Promise.resolve(ready).then(()=>record.view.refreshCamera?.()));
+        else record.view.refreshCamera?.();
+      }
       return;
     }
     if(next.tag==='slot'){
@@ -506,12 +528,19 @@ function createDomBackend(environment) {
   function refreshControls(){interactions.flush();pickerControls?.flush();for(const record of components.values())record.view.refreshControls();}
   function visibility(value){
     desiredVisibility=value;
-    webViewControls?.visibility(value);videoControls?.visibility(value);cameraControls?.visibility(value);a11y?.visibility(value);if(!placement)backToTop?.visibility(value);environment.canvasTransfer?.visibility(instanceId,value);pageMeta?.visibility(value);keyboardAccessories?.visibility(value);editorControls?.visibility(value);textInputs.visibility(value);if(!value)interactions.cancelOwner(instanceId);pickerControls?.visibility(value);nativeControls?.visibility(value);interactiveControls?.visibility(value);layerControls?.visibility(value);
+    // Publish protocol visibility before flushing controls. In the Worker
+    // backend the receiver lives in this same context, and controls such as
+    // camera use receiver.isVisible() as their live guard. Flushing first
+    // leaves a newly shown page idle until another lifecycle event happens.
     const receipt=port.logic.visibility(value);
+    webViewControls?.visibility(value);videoControls?.visibility(value);cameraControls?.visibility(value);a11y?.visibility(value);if(!placement)backToTop?.visibility(value);environment.canvasTransfer?.visibility(instanceId,value);pageMeta?.visibility(value);keyboardAccessories?.visibility(value);editorControls?.visibility(value);textInputs.visibility(value);if(!value)interactions.cancelOwner(instanceId);pickerControls?.visibility(value);nativeControls?.visibility(value);interactiveControls?.visibility(value);layerControls?.visibility(value);
     keyboardAccessories?.flush();editorControls?.flush();
     // The full render carries this intent even when a broken receiver rejects the visibility delta.
     if(receipt.error&&receipt.error.code!=='VIEW_REVISION')throw receipt.error;
-    for(const record of components.values())record.view.visibility(value);
+    for(const record of components.values()){
+      const childReceipt=record.view.visibility(value);
+      if(value&&childReceipt?.done)Promise.resolve(childReceipt.done).then(()=>record.view.refreshCamera?.()).catch(()=>{});
+    }
   }
   function refreshCamera(){cameraControls?.flush();for(const record of components.values())record.view.refreshCamera?.();}
   const interactive=()=>{if(!disposed){refreshCamera();pageMeta?.flush();textInputs.flush();keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();for(const element of viewElements.values())if(element.weappDeferredLoad&&element.weappDeferredLoad===element.getAttribute?.('src')&&element.complete&&element.naturalWidth){element.weappDeferredLoad=null;emitNative(element,'load',{width:element.naturalWidth,height:element.naturalHeight});}}};const interactiveTarget=mount.virtualRange?placement?.parking||document:mount;interactiveTarget.addEventListener?.('now-page-interactive',interactive);
@@ -522,7 +551,7 @@ function createDomBackend(environment) {
     const receipt=render();if(receipt&&!receipt.settled)await receipt.done;if(disposed)throw new ErrorType('视图已销毁',{code:'PAGE_UNLOADED'});
     const tools=queryTools,selector=config.componentSelector(message=>new ErrorType(message,{code:'INVALID_ARGUMENT'}));
     const nodes=new Map();function walk(values,parent){for(const node of values){if(!node.element||node.tag==='#text')continue;nodes.set(node.viewNodeId,{nodeId:node.viewNodeId,parentNodeId:parent,tag:node.tag,elementId:String(node.attrs?.id||''),classes:(node.element.className||'').split(/\s+/).filter(Boolean),element:node.element});walk(node.children||[],node.viewNodeId);}}walk(previous,null);
-    let viewport=mount;for(let parent=mount;parent;parent=parent.parentElement||parent.getRootNode?.().host||parent.host){if((parent.className||'').split(/\s+/).includes('weapp-page')){viewport=parent;break;}}
+    let viewport=mount;for(let parent=mount;parent;parent=parent.parentElement||parent.getRootNode?.().host||parent.host){if(parent.hasAttribute?.('is')){viewport=parent;break;}}
     return tools.measure(root,mount,operations,value=>{const parts=selector.parse(value);return [...nodes.values()].filter(node=>!node.element.virtualRange&&selector.matchesNode(node,parts,nodes)).map(node=>node.element);},element=>{const attrs=elements.get(element)?.attrs||{},dataset={};for(const[key,value]of Object.entries(attrs))if(key.startsWith('data-')&&value!==undefined)dataset[key.slice(5).replace(/-([a-z])/g,(_match,char)=>char.toUpperCase())]=JSON.stringify(value);return{dataset};},viewport,{imageSource:canvasImageSource,contextMarker:environment.remote,...(environment.remote?{editorMarker:element=>({__nowEditorContext:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId}})}:{}),...(environment.remote?{nodeMarker:element=>({__nowCanvasNode:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId,width:Number((element.weappCanvas||element).width)||300,height:Number((element.weappCanvas||element).height)||150}})}:{})});
   }
   refreshSharedStyles();

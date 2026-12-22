@@ -2,7 +2,7 @@
 function createComponentViews(root, logicalEvents) {
  'use strict';
  const ownerClass=token=>{token=String(token??'');return 'data-v-'+(/^p[a-f0-9]{12}$/.test(token)?token.slice(1):token);};
- const replaceOwner=(value,scope)=>String(value||'').replaceAll('data-v-__NOW_OWNER__',ownerClass(scope));
+ const replaceOwner=(value,scope)=>String(value||'').replaceAll('__NOW_OWNER__',ownerClass(scope));
  const document=root.document,owners=new WeakMap(),processed=new WeakSet(),buttonKeys=new WeakMap();let guard;
  const parent=node=>node?.parentNode||node?.parentElement;
  const children=node=>Array.from(node?.childNodes||node?.children||[]);
