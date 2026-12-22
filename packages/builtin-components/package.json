@@ -33,10 +33,15 @@
     "map.js",
     "accessibility.js",
     "styles.css",
+    "runtime.css",
     "web-view.js",
     "media-frames.js",
     "rpx.js",
-    "functional-page-navigator.js"
+    "functional-page-navigator.js",
+    "tem.css",
+    "platform-defaults.css",
+    "dark-theme.css",
+    "tem2.css"
   ],
   "repository": {
     "type": "git",

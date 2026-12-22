@@ -5,7 +5,7 @@
 ```js
 const {createStylesheetCompiler}=require('./index');
 const compiler=createStylesheetCompiler({tags:['view','text','icon']});
-const css=compiler.compile(['page.wxss'],read,asset,diagnostic,'[data-weapp-route="page"]');
+const css=compiler.compile(['page.wxss'],read,asset,diagnostic,'[is="page"]');
 ```
 
 保留既有 @import、标签选择器映射、rpx、keyframes、资源重写、owner 隔离、externalClasses 和共享样式导出语义。输出是当前 DOM backend 使用的 CSS 文本，样式应用与 stylesheet 句柄由后端负责。
@@ -16,7 +16,7 @@ GlassEasel 的 stylesheet/backend 协议需要独立适配，模块边界不意�
 
 ## 隔离边界与选择器权重
 
-页面路由边界使用 `:where(...)`，实例归属属性也放入 `:where(...)`，因此隔离标记不增加业务选择器权重。显式的 `page` 仍保留页面根节点选择器，确保其规则能覆盖页面根节点的默认样式；全局和页面规则维持原有顺序。普通标签选择器仍通过基础组件类名匹配 DOM，匹配类放入 `:where()`，由匹配任意元素的 `:is(*,wx-标签)` 保留原有标签权重。生成的 `::slotted()` 规则沿用现有投影选择器。
+页面路由边界使用 `:where(...)`，实例归属属性也放入 `:where(...)`，因此隔离标记不增加业务选择器权重。显式的 `page` 仍保留页面根节点选择器，确保其规则能覆盖页面根节点的默认样式；全局和页面规则维持原有顺序。已映射的内置标签直接使用实际宿主元素：虚拟组件使用 `now-weapp-*`，原生语义节点使用原生元素加 `weapp-*` 类；未提供宿主映射的自定义组件只使用其宿主 class，不再生成 `:is(*,wx-标签):where(.weapp-标签)` 包装。生成的 `::slotted()` 规则沿用现有投影选择器。
 
 内置组件样式放在默认级联层。普通按钮的默认宽度为 184px，页面和组件的 WXSS 可以覆盖该默认值。
 

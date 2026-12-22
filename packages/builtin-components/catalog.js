@@ -28,7 +28,7 @@ function createBuiltinCatalog(){
   button:'now-weapp-button',
   input:'input',
   textarea:'textarea',
-  image:'img',
+  image:'now-weapp-image',
   'scroll-view':'now-weapp-scroll-view',
   label:'label',
   navigator:'now-weapp-navigator',

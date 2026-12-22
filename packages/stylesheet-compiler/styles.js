@@ -19,7 +19,8 @@ function placeholderClone(rule,name){
 }
 function compile(entries, read, asset, diagnostic, scope, customTags = [], settings = {}) {
   const origins = new WeakMap(), tagSelectors = new Map();
-  const hostTags = Object.freeze({button:'now-weapp-button', ...configuredHostTags});
+  const pageHost = settings.pageOwner && settings.owner ? ownerSelector(settings.owner) : scope ? '[is]' : 'body';
+  const hostTags = Object.freeze({button:'now-weapp-button', page: pageHost, ...configuredHostTags});
   // In the app stylesheet, selectors for built-in types that do not name a
   // scoped class can also match controls inside component templates.
   function isGlobalType(selector) {
@@ -67,7 +68,7 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
       if(settings.sharing){let complex=false;selectors(tree=>tree.each(selector=>{const nodes=selector.nodes;if(nodes[0]?.type!=='class'||nodes.slice(1).some(node=>node.type!=='pseudo'||node.nodes?.length))complex=true;})).processSync(rule.selector);if(complex)diagnostic('warning','SHARED_STYLE_SELECTOR',file,rule.source.start.offset,'共享样式只导出简单类及无参数伪类；此复杂规则仍只作用于本模板');}
       try {
         if (scope) rule.selector = selectors(tree => tree.each(selector => {
-          const page = selector.nodes.find(node => node.type === 'tag' && node.value === 'page' || node.type === 'class' && node.value === 'weapp-page');
+          const page = selector.nodes.find(node => node.type === 'tag' && node.value === 'page');
           // The route boundary must not make authored selectors more specific.
           // Keep the existing page-root selector when it is explicitly addressed.
           const prefix = selectors().astSync(':where(' + scope + ')').nodes[0].nodes;
@@ -113,7 +114,7 @@ function compile(entries, read, asset, diagnostic, scope, customTags = [], setti
             return;
           }
           // The class tests membership. The always-matching :is() adds only the original type weight.
-          if (!tagSelectors.has(name)) tagSelectors.set(name, selectors().astSync(hostTags[name] || ':is(*,wx-' + name + '):where(.weapp-' + name + ')').first.nodes);
+          if (!tagSelectors.has(name)) tagSelectors.set(name, selectors().astSync(hostTags[name] || '.weapp-' + name).first.nodes);
           const mapped = tagSelectors.get(name).map(node => node.clone());
           mapped[0].spaces.before = node.spaces.before;
           mapped.at(-1).spaces.after = node.spaces.after;
@@ -174,7 +175,8 @@ function scopeOwnerSelector(selector, owner) {
   }
   const compound = selector.nodes.slice(start);
   if (!compound.length || compound.some(node => node.type === 'pseudo' && /^::?host(?:-context)?$|^::slotted$/.test(node.value))) return;
-  const marker = selectors().astSync(ownerSelector(owner)).first.first;
+  const markerSelector = ownerSelector(owner), marker = selectors().astSync(markerSelector).first.first;
+  if (compound.some(node => node.type === 'class' && node.value === markerSelector.slice(1))) return;
   const pseudo = compound.find(node => node.type === 'pseudo' && node.value.startsWith('::'));
   if (pseudo) selector.insertBefore(pseudo, marker);
   else selector.insertAfter(compound.at(-1), marker);

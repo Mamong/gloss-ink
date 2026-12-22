@@ -8,7 +8,7 @@ function patchProgress(element,attrs,ErrorType,emit,live=()=>true) {
  const activeColor=color(attrs.activeColor??attrs.color,'#09bb07'),background=color(attrs.backgroundColor,'var(--weapp-progress-background,#ebebeb)');
  const mode=attrs['active-mode']??'backwards';if(!['backwards','forwards'].includes(mode))fail('progress.active-mode仅支持backwards或forwards');
  const duration=number(attrs.duration,500,0,10000),window=element.ownerDocument.defaultView;
- if(!element.weappProgress){const document=element.ownerDocument,track=document.createElement('div'),fill=document.createElement('div'),info=document.createElement('span');track.append(fill);element.append(track,info);element.weappProgress={track,fill,info};}
+ if(!element.weappProgress){const document=element.ownerDocument,track=document.createElement('div'),fill=document.createElement('div'),info=document.createElement('span');track.className='weapp-progress-bar';fill.className='weapp-progress-inner-bar';info.className='weapp-progress-info';track.append(fill);element.append(track,info);element.weappProgress={track,fill,info};}
  const state=element.weappProgress,{track,fill,info}=state;
  // Keep cleanup inside this serializable factory. The SDK embeds this function
  // using toString(), so module-level helpers and function properties disappear.

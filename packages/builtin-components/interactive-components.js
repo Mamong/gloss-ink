@@ -142,7 +142,7 @@ function createInteractiveComponents(root, options) {
       column.style.paddingTop=column.style.paddingBottom=Math.max(0,(height-size)/2)+'px';
       for(const [offset,type,source,classes]of [[0,'mask',mask,maskClass],[1,'indicator',indicator,indicatorClass]]){
         const layer=layers[index*2+offset]||document.createElement('div');
-        layer.className='weapp-picker-view-'+type+(classes?' '+classes:'');layer.setAttribute('aria-hidden','true');layer.style.cssText=source;
+        layer.className='weapp-picker__'+type+(classes?' '+classes:'');layer.setAttribute('aria-hidden','true');layer.style.cssText=source;
         Object.assign(layer.style,{display:'block',position:'absolute',pointerEvents:'none',left:(index*100/record.columns.length)+'%',right:'auto',width:(100/record.columns.length)+'%',top:type==='mask'?'0px':(height-size)/2+'px',bottom:'auto',height:(type==='mask'?height:size)+'px',transform:'none'});
         if(type==='mask'){
           layer.style.backgroundSize='100% '+Math.max(0,(height-size)/2)+'px';
