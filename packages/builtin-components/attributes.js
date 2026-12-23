@@ -62,7 +62,15 @@ function createBrowserAttributes(options){
               reveal=()=>{element.removeEventListener('load',reveal);if(element.weappImageReveal===reveal)element.weappImageReveal=null;if(element.weappImageGeneration!==generation)return;element.weappImageLoaded=true;imageElement.style.opacity='1';element.style.opacity='1';};
               element.weappImageReveal=reveal;element.addEventListener('load',reveal);
               if(typeof root.Image==='function'){
-                const preload=new root.Image();preload.onload=()=>reveal();preload.onerror=()=>{};preload.src=url;element.weappImagePreload=preload;
+                const preload=new root.Image();
+                preload.onload=()=>{
+                  reveal();
+                  if(live()&&element.isConnected&&element.weappImageGeneration===generation)element.dispatchEvent(new root.CustomEvent('load',{detail:{width:Number(preload.naturalWidth)||0,height:Number(preload.naturalHeight)||0}}));
+                };
+                preload.onerror=()=>{
+                  if(live()&&element.isConnected&&element.weappImageGeneration===generation)element.dispatchEvent(new root.CustomEvent('error',{detail:{errMsg:'image:fail load failed'}}));
+                };
+                preload.src=url;element.weappImagePreload=preload;
               }
             }
             imageElement.style.backgroundImage=background;element.setAttribute('src',url);
