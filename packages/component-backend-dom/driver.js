@@ -3,7 +3,7 @@ const createRpxUnits = require('./rpx');
 function createDomBackend(environment) {
   'use strict';
   const rpxUnits = createRpxUnits();
-  const ownerClass = token => { token=String(token); return 'data-v-' + (/^p[a-f0-9]{12}$/.test(token) ? token.slice(1) : token); };
+  const ownerClass = token => { token=String(token); return /^data-v-[a-f0-9]{8,12}$/.test(token) ? token : 'data-v-' + (/^p[a-f0-9]{12}$/.test(token) ? token.slice(1) : token); };
   const ownerClasses = value => String(value ?? '').trim().split(/\s+/).filter(Boolean).map(ownerClass);
   const {root,Error:ErrorType=Error,trackCommit,config,customEvents,viewProtocol,instances,visual,metrics}=environment;
   let formScope=0,nextView=0;
