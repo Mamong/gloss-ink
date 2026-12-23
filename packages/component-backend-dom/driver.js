@@ -134,7 +134,7 @@ function createDomBackend(environment) {
   const backToTop=config.backToTop?.(root);
   const nativeControls=config.nativeComponents?.(root,{backToTop,Error:ErrorType,live:()=>!disposed&&desiredVisibility&&!mount.hidden&&!mount.inert,emit:emitNative,asset,find:id=>[...viewElements.values()].find(element=>!element.virtualRange&&(element.id===id||element.getAttribute?.('id')===id)),imageStatus:url=>{const entry=remoteImages.get(url);if(!entry)return{pending:true};if(entry.error)return{error:entry.error};if(entry.data)return{ready:true};return{pending:true};}});
   const interactiveControls=config.interactiveComponents?.(root,{Error:ErrorType,style,classes:classNames,live:()=>!disposed&&desiredVisibility&&!mount.hidden&&!mount.inert,emit:emitNative});
-  const layerControls=config.layerComponents?.(root,{scope:instanceId,Error:ErrorType,page:placement?.pageMount||mount,styleRoot,style,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,theme:()=>renderedData.theme});
+  const layerControls=config.layerComponents?.(root,{scope:instanceId,Error:ErrorType,page:placement?.pageMount||mount,styleRoot,style,live:()=>!disposed&&desiredVisibility&&!mount.hidden&&!mount.inert,emit:emitNative,theme:()=>renderedData.theme});
   const editorControls=config.editorRuntime?.(root,{Error:ErrorType,scope:instanceId,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,asset,createContext:execute=>queryTools.editorContext(execute,error=>{if(root.reportError)root.reportError(error);else root.setTimeout(()=>{throw error;},0);})});
   const keyboardAccessories=config.keyboardAccessory?.(root,{Error:ErrorType,mount,live:node=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible()&&interactions.live(node),layout:()=>textInputs.keyboard()});
   const textInputs=config.textInput(root,{Error:ErrorType,scope:instanceId,styleRoot,style,classes:classNames,accessoryHeight:element=>keyboardAccessories?.height(element)||0,live:node=>interactions.live(node),emit:emitNative,invalidate:node=>port.receiver.invalidateInput(node.viewNodeId),height:node=>{const match=/(?:^|;)\s*height\s*:\s*([^;]+)/i.exec(style(node.attrs.style,node.origin));return match?match[1]:'';}});
@@ -538,7 +538,7 @@ function createDomBackend(environment) {
     // leaves a newly shown page idle until another lifecycle event happens.
     const receipt=port.logic.visibility(value);
     webViewControls?.visibility(value);videoControls?.visibility(value);cameraControls?.visibility(value);a11y?.visibility(value);if(!placement)backToTop?.visibility(value);environment.canvasTransfer?.visibility(instanceId,value);pageMeta?.visibility(value);keyboardAccessories?.visibility(value);editorControls?.visibility(value);textInputs.visibility(value);if(!value)interactions.cancelOwner(instanceId);pickerControls?.visibility(value);nativeControls?.visibility(value);interactiveControls?.visibility(value);layerControls?.visibility(value);
-    keyboardAccessories?.flush();editorControls?.flush();if(value){nativeControls?.flush();interactiveControls?.flush();}
+    keyboardAccessories?.flush();editorControls?.flush();if(value){nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();}
     // The full render carries this intent even when a broken receiver rejects the visibility delta.
     if(receipt.error&&receipt.error.code!=='VIEW_REVISION')throw receipt.error;
     for(const record of components.values()){
