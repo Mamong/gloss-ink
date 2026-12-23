@@ -4,7 +4,7 @@ function createBrowserAttributes(options){
  const ownerClass=token=>{token=String(token);return 'data-v-'+(/^p[a-f0-9]{12}$/.test(token)?token.slice(1):token);};
  const ownerClasses=value=>String(value??'').trim().split(/\s+/).filter(Boolean).map(ownerClass);
  const builtinClasses=Object.freeze({input:'weapp-input',textarea:'weapp-textarea',checkbox:'weapp-checkbox-input',radio:'weapp-radio-input',switch:'weapp-switch-input',image:'weapp-image',label:'weapp-label',form:'weapp-form','page-container':'weapp-page-container'});
- const classesFor=(tag,attrs)=>[builtinClasses[tag],tag==='switch'&&attrs?.type==='checkbox'?'weapp-checkbox-input':null].filter(Boolean);
+ const classesFor=(tag,attrs)=>[builtinClasses[tag],'weapp-'+tag,tag==='switch'&&attrs?.type==='checkbox'?'weapp-checkbox-input':null].filter(Boolean);
  const environment={canvasTransfer};
   function attributes(element, old, node) {
     const next = node.attrs;accessibility?.validate(next);const imageElement=element.weappImageContent||element;

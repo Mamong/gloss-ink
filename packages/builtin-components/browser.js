@@ -69,7 +69,7 @@ const colors={success:'#07c160',success_no_circle:'#09bb07',info:'#10aeff',warn:
     if (node.tag === 'image') {
       const image=element.weappImageWrapper||element;
       if (old?.mode && old.mode !== next.mode) element.style.cssText=style(next.style,node.origin);
-      image.style.webkitTouchCallout=next['show-menu-by-longpress']===true?'default':'none';
+      const callout=next['show-menu-by-longpress']===true?'default':'none';image.style.webkitTouchCallout=callout;element.style.webkitTouchCallout=callout;
       const mode = next.mode || 'scaleToFill';
       image.style.backgroundSize = {scaleToFill:'100% 100%',aspectFit:'contain',aspectFill:'cover',widthFix:'100% auto',heightFix:'auto 100%'}[mode]||String(mode);
       image.style.backgroundPosition = ['scaleToFill','widthFix','heightFix'].includes(mode)?'0% 0%':['aspectFit','aspectFill'].includes(mode)?'50% 50%':String(mode);
