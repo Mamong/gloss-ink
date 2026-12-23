@@ -30,7 +30,20 @@ function createComponentViews(root, logicalEvents) {
   counts.set(entry.sheet,previous+1);entry.references++;let removed=false;
   return{get textContent(){return text;},remove(){if(removed)return;removed=true;const count=counts.get(entry.sheet)-1;if(count)counts.set(entry.sheet,count);else{counts.delete(entry.sheet);target.adoptedStyleSheets=target.adoptedStyleSheets.filter(sheet=>sheet!==entry.sheet);}if(!--entry.references)sheets.delete(text);}};
  }
- function style(target,value,id,virtual=false,scope=id){const text=css(value,id,virtual,scope),shared=adoptedStyle(target,text);if(shared)return shared;const element=document.createElement('style');element.nonce=document.querySelector?.('style[nonce]')?.nonce||document.querySelector?.('script[nonce]')?.nonce||'';element.textContent=text;target.append(element);return element;}
+ const inlineStyles=new WeakMap();
+ function appendStyle(target,text){const element=document.createElement('style');element.nonce=document.querySelector?.('style[nonce]')?.nonce||document.querySelector?.('script[nonce]')?.nonce||'';element.textContent=text;target.append(element);return element;}
+ function style(target,value,id,virtual=false,scope=id){
+  const text=css(value,id,virtual,scope),shared=adoptedStyle(target,text);
+  if(shared)return shared;
+  // Virtual hosts share the enclosing style target (usually document.head,
+  // which cannot adopt sheets). Empty placeholders are per-instance and mutable.
+  if(!virtual||!text)return appendStyle(target,text);
+  let entries=inlineStyles.get(target);if(!entries){entries=new Map();inlineStyles.set(target,entries);}
+  let entry=entries.get(text);if(!entry){entry={element:appendStyle(target,text),references:0};entries.set(text,entry);}
+  entry.references++;
+  let removed=false;
+  return {get textContent(){return text;},remove(){if(removed)return;removed=true;if(!--entry.references){entry.element.remove();entries.delete(text);}}};
+ }
  function merge(...tables){const out={};for(const table of tables)for(const [name,rules]of Object.entries(table||{}))(out[name]||=[]).push(...rules);return out;}
  const ancestors=(...args)=>logicalEvents.path(...args);
  const key=binding=>logicalEvents.key(binding);
