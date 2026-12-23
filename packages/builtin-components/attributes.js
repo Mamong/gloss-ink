@@ -8,7 +8,7 @@ function createBrowserAttributes(options){
  const environment={canvasTransfer};
   function attributes(element, old, node) {
     const next = node.attrs;accessibility?.validate(next);const imageElement=element.weappImageContent||element;
-    if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.setAttribute('data-now-component',node.tag);element.className=[next.class&&classNames(next.class),...classesFor(node.tag,next),...ownerClasses(owner)].filter(Boolean).join(' ');return;}
+    if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.setAttribute?.('data-now-component',node.tag);element.className=[next.class&&classNames(next.class),...classesFor(node.tag,next),...ownerClasses(owner)].filter(Boolean).join(' ');return;}
     element.setAttribute('data-now-component',node.tag);element.className = [next.class&&classNames(next.class),...classesFor(node.tag,next),...ownerClasses(owner)].filter(Boolean).join(' ');
     for (let name of new Set([...Object.keys(old || {}), ...Object.keys(next)])) {
       if(node.tag==='web-view'&&name==='src')continue;
