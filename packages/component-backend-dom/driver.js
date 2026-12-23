@@ -396,10 +396,14 @@ function createDomBackend(environment) {
     // results -> loading after a new search). Component slots still use the
     // handoff below so their owner can finish detaching before replacement.
     if (environment.remote && plan.removeFirst.length && !parent.projection) {
-      // Keep the old branch visible while its detached replacement waits for Worker components.
+      // Prepare pure view branches early, but do not create a replacement
+      // component before its old keyed instance has detached. WeChat exposes
+      // detached(old) before created(new); pre-creating a component here
+      // reverses that order in Worker mode.
+      const containsComponent = node => Object.hasOwn(usingMap,node.tag);
       const firstCommit = childCommits.length;
       for (const {node, previous: candidate} of plan.entries) {
-        if (candidate) continue;
+        if (candidate || containsComponent(node)) continue;
         yield* patchChild(node, null, logicalParent);
         prepared.add(node);
       }
