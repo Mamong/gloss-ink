@@ -22,7 +22,7 @@ function fixture(t, {remote = false, intercept, nested = false, pageTemplate} = 
   const calls = [], lifetimes = [];
   const protocol = dom.createViewProtocol();
   const engine = core.createComponentEngine();
-  const registry = core.createInstanceRegistry({engine, port: protocol, usingComponents: {page: {bench: 'child'}, child: {leaf: 'leaf'}, leaf: {}}, resolveComponent: source => ({
+  const registry = core.createInstanceRegistry({engine, port: protocol, usingComponents: {page: {bench: 'child', leaf: 'leaf'}, child: {leaf: 'leaf'}, leaf: {}}, resolveComponent: source => ({
     properties: {value: {type: Number, value: 0}},
     lifetimes: {attached() {lifetimes.push(source + ':attached');}, ready() {lifetimes.push(source + ':ready');}, detached() {lifetimes.push(source + ':detached');}}
   })});
@@ -37,7 +37,7 @@ function fixture(t, {remote = false, intercept, nested = false, pageTemplate} = 
     };
     return remote ? Promise.resolve().then(invoke) : invoke();
   }};
-  const config = {templates, usingComponents: {page: {bench: 'child'}, child: {leaf: 'leaf'}, leaf: {}}, assets: {}, componentOptions: {}, externalStyleRules: {}, componentStyles: {child: '', leaf: ''}, styleTokens: {page: 'page', child: 'child', leaf: 'leaf'},
+  const config = {templates, usingComponents: {page: {bench: 'child', leaf: 'leaf'}, child: {leaf: 'leaf'}, leaf: {}}, assets: {}, componentOptions: {}, externalStyleRules: {}, componentStyles: {child: '', leaf: ''}, styleTokens: {page: 'page', child: 'child', leaf: 'leaf'},
     componentViews: dom.createComponentViews, logicalEvents: core.createLogicalEvents, projectionPlanner: core.createProjectionPlanner, childReconciler: core.createChildReconciler, templateEvaluator: core.createTemplateEvaluator, builtinComponents: ui.createBrowserComponents,
     interactions: ui.createWeappInteractions, textInput: ui.createTextInputRuntime, formRuntime: ui.createFormRuntime, selectorQuery: dom.createSelectorQueryTools, componentSelector: core.createComponentSelector};
   const backend = dom.createDomBackend({root, config, remote, Error: core.ComponentError, viewProtocol: protocol, instances, visual: registry.visual, customEvents: new WeakMap()});
@@ -233,7 +233,7 @@ test('remote page roots detach obsolete branches before a delayed component dest
   assert.ok(f.root.document.getElementById('child'));
 });
 
-test('remote page roots remove an obsolete conditional branch before creating its replacement component', async t => {
+test('remote page roots keep a plain loading branch until its replacement is ready', async t => {
   let f, replacing = false;
   const intercept = (message, run) => {
     if (replacing && message.method === 'component.create' && message.value.source === 'child') {
@@ -253,4 +253,81 @@ test('remote page roots remove an obsolete conditional branch before creating it
   replacing = true;
   await f.update({present: true});
   assert.ok(f.root.document.getElementById('child'));
+});
+
+
+test('remote conditional alternates swap before asynchronous cleanup in both directions', {timeout: 5000}, async t => {
+  const gate = () => {
+    let enter, release;
+    const entered = new Promise(resolve => {enter = resolve;});
+    const blocked = new Promise(resolve => {release = resolve;});
+    return {entered, enter, release, blocked};
+  };
+  let holdCreate, holdDestroy;
+  const f = fixture(t, {
+    remote: true,
+    pageTemplate: '<view><bench wx:if="{{present}}" id="loading"/><view wx:else id="results"><leaf/></view><button id="pager">Next</button></view>',
+    intercept(message, run) {
+      if (message.method === 'component.create' && holdCreate) {
+        const current = holdCreate;
+        holdCreate = null;
+        current.enter();
+        return current.blocked.then(run);
+      }
+      if (message.method === 'component.destroy' && holdDestroy) {
+        const current = holdDestroy;
+        holdDestroy = null;
+        current.enter();
+        return current.blocked.then(run);
+      }
+      return run();
+    }
+  });
+  const get = id => f.root.document.getElementById(id);
+  await finish(f.view.show());
+  for (const [present, outgoing, incoming] of [[false, 'loading', 'results'], [true, 'results', 'loading']]) {
+    const creation = holdCreate = gate(), cleanup = holdDestroy = gate();
+    const update = f.update({present});
+    try {
+      await creation.entered;
+      assert.ok(get(outgoing));
+      assert.equal(get(incoming), null);
+      assert.ok(get('pager'));
+      creation.release();
+      await cleanup.entered;
+      assert.equal(get(outgoing), null);
+      assert.ok(get(incoming));
+      assert.equal(get('pager').previousElementSibling, get(incoming));
+      const host = incoming === 'loading' ? get(incoming) : get(incoming).firstElementChild;
+      assert.match(host.shadowRoot.textContent, incoming === 'loading' ? /0/ : /Leaf/);
+    } finally {
+      creation.release();
+      cleanup.release();
+      await update;
+    }
+    assert.equal(get(outgoing), null);
+    assert.ok(get(incoming));
+  }
+});
+
+test('remote keyed component wrappers remove old layout and lifetimes before creating new rows', {timeout: 5000}, async t => {
+  let f, replacing = false;
+  f = fixture(t, {
+    remote: true,
+    pageTemplate: '<view><view wx:for="{{rows}}" wx:key="*this" id="row-{{item}}"><bench/></view></view>',
+    intercept(message, run) {
+      if (replacing && message.method === 'component.destroy') assert.equal(f.root.document.getElementById('row-old'), null);
+      if (replacing && message.method === 'component.create') {
+        assert.equal(f.root.document.getElementById('row-old'), null);
+        assert.ok(f.lifetimes.includes('child:detached'));
+      }
+      return run();
+    }
+  });
+  f.pageObject.data.rows = ['old'];
+  await finish(f.view.show());
+  assert.ok(f.root.document.getElementById('row-old'));
+  replacing = true;
+  await f.update({rows: ['new']});
+  assert.ok(f.root.document.getElementById('row-new'));
 });

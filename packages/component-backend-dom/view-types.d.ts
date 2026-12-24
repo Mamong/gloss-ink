@@ -50,6 +50,7 @@ export interface VirtualRange {
   getRootNode(): Node;
 }
 export type PhysicalElement = Node | VirtualRange;
+export type ExternalStyleRule = readonly [className: string | null, css: string];
 export interface StyleHandle {readonly textContent: string | null; remove(): void}
 export interface ComponentViewTools {
   range(): VirtualRange;
@@ -57,9 +58,14 @@ export interface ComponentViewTools {
   move(element: PhysicalElement, target: ParentNode | VirtualRange, reference: Node | null): void;
   after(target: ParentNode | VirtualRange, element: PhysicalElement): ChildNode | null;
   markProjection(node: {element: PhysicalElement}, token: string, enabled: boolean): void;
-  css(value: string | undefined, id: string, virtual?: boolean): string;
-  style(target: ParentNode, value: string | undefined, id: string, virtual?: boolean): StyleHandle;
-  merge(...tables: Array<Record<string, string[]> | undefined>): Record<string, string[]>;
+  css(value: string | undefined, id: string, virtual?: boolean, scope?: string): string;
+  style(target: ParentNode, value: string | undefined, id: string, virtual?: boolean, scope?: string): StyleHandle;
+  sharedStyle(target: ParentNode, id: string, scope: string): {setRules(rules: string[]): void; remove(): void};
+  styleDomain(config: import('./index').DomBackendFactories, route?: string): string;
+  sharedRules(config: import('./index').DomBackendFactories, exclude?: string, route?: string): string[];
+  selectExternalRules(own: readonly ExternalStyleRule[], inherited: readonly ExternalStyleRule[], names: readonly string[]): ExternalStyleRule[];
+  ruleTexts(rules: readonly ExternalStyleRule[]): string[];
+  uniqueRules(rules: readonly string[]): string[];
   bind(element: HTMLElement | VirtualRange, node: DomEventNode): void;
   route(source: DomEventNode, name: string, detail: unknown,
     settings?: {bubbles?: boolean; composed?: boolean; capturePhase?: boolean; onHandle?(): void}, original?: DomEventOriginal): boolean;

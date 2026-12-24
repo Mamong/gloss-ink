@@ -47,10 +47,47 @@ function createDomBackend(environment) {
     }
     return template;
   }
+  function createAppAncestorContext(page, {owner, classes}) {
+    const ownerMarker=ownerClass(owner), ids=new Map(classes.map((name,id)=>[name,id]));
+    const hosts=new Set(), pending=new Set();
+    const composedParent=node=>node.parentElement||node.getRootNode?.().host;
+    let dirty=false;
+    function sync(){
+      // A newly rendered branch may be staged until its parent commits. Only
+      // recheck new hosts then; ordinary child renders never rescan the page.
+      const candidates=dirty?hosts:pending;
+      dirty=false;
+      for(const host of candidates){
+        const matches=new Set();
+        let node=composedParent(host);
+        for(;node&&node!==page;node=composedParent(node)){
+          if(node.classList?.contains(ownerMarker))for(const name of node.classList){
+            if(ids.has(name))matches.add(ids.get(name));
+          }
+        }
+        if(node===page)pending.delete(host);else pending.add(host);
+        const value=node===page?[...matches].sort((a,b)=>a-b).join(' '):'';
+        const name='data-now-wxss-ancestors';
+        if(value){if(host.getAttribute(name)!==value)host.setAttribute(name,value);}
+        else if(host.hasAttribute(name))host.removeAttribute(name);
+      }
+    }
+    return {
+      register(host){hosts.add(host);pending.add(host);return ()=>{hosts.delete(host);pending.delete(host);};},
+      moved(){if(hosts.size)dirty=true;},
+      classChanged(element,before){
+        if(dirty||!hosts.size||before===element.className||!element.classList?.contains(ownerMarker))return;
+        const old=new Set(String(before||'').split(/\s+/));
+        dirty=[...old].some(name=>ids.has(name)&&!element.classList.contains(name))||
+          [...element.classList].some(name=>ids.has(name)&&!old.has(name));
+      },
+      sync
+    };
+  }
   function createView(instanceId, route, placement) {
   const document = root.document, mount = placement?.mount || document.createElement('section');
   if (!placement) {
-    mount.className = ownerClasses(config.styleTokens[route]).join(' '); mount.setAttribute('is', route);
+    mount.className = ownerClasses([config.styleTokens[route],config.appStyleOwners?.[route]].filter(Boolean).join(' ')).join(' '); mount.setAttribute('is', route);
     document.getElementById('weapp-root').append(mount); visual.attachPage(instanceId,mount);
   }
   const releasePageStyle=!placement&&config.pageResources?config.pageResources.acquire(config.pageEntries[route]):null;
@@ -87,12 +124,38 @@ function createDomBackend(environment) {
 
   const virtual=!!placement?.virtual,pageRoute=placement?.pageRoute||route,styleRoot=placement?.styleRoot||document.head||document.body,ownedStyles=[];
   const scopeId = config.componentOptions?.[route]?.scopeId || config.styleTokens[route];
+  const appTypesInShadow = placement?.appTypesInShadow === true;
+  const ancestorContext=placement?placement.ancestorContext:
+    config.appAncestorContexts?.[route]&&createAppAncestorContext(mount,config.appAncestorContexts[route]);
+  const releaseAncestorHost=placement&&!virtual&&ancestorContext?ancestorContext.register(styleRoot.host):null;
+  function componentStyleText(id,isVirtual) {
+    if (!isVirtual) return config.componentStyles[id];
+    const own = config.componentScopedStyles[id];
+    const appTypes = config.appVirtualTypeStyles?.[pageRoute];
+    if (!appTypes || appTypesInShadow || eventTools.styleDomain(config,id)!=='@app' ||
+      (config.componentOptions?.[id]?.styleIsolation || 'isolated')!=='isolated') return own;
+    return own ? appTypes+'\n'+own : appTypes;
+  }
 
-  let sharedPageStyle;
+  const receivesSharedStyles = !!placement && (config.componentOptions?.[route]?.styleIsolation || 'isolated') !== 'isolated';
+  // A virtual component in the page's document can use the already mounted
+  // page stylesheet. Recompiling its rules under the component scope for each
+  // instance duplicates CSS and loses selectors other than simple classes.
+  const samePageDomain = eventTools.styleDomain(config,route)===eventTools.styleDomain(config,pageRoute);
+  const sharesPageOwner = virtual && receivesSharedStyles && samePageDomain && styleRoot === (document.head || document.body);
+  const nodeOwners=[scopeId,...(sharesPageOwner?[config.styleTokens[pageRoute]]:[]),...(!placement||sharesPageOwner?[config.appStyleOwners?.[pageRoute]]:[])].filter(Boolean).join(' ');
+  let sharedPageStyle,sharedPageText;
   function refreshSharedStyles(){
     if(!componentTools||disposed)return;
-    if(!placement){const shared=Object.values(config.sharedStyleRules||{}).flat().join('\n');sharedPageStyle?.remove();sharedPageStyle=shared?componentTools.style(styleRoot,shared,config.styleTokens[route]):null;}
-    else if(placement.sharedStyle){const isolation=config.componentOptions?.[route]?.styleIsolation||'isolated';if(isolation!=='isolated')placement.sharedStyle.textContent=componentTools.css(Object.values(componentTools.merge(config.externalStyleRules[pageRoute],config.sharedStyleRules)).flat().join('\n'),instanceId,virtual,scopeId);}
+    if(!placement){const shared=componentTools.sharedRules(config,undefined,route).join('\n');if(shared===sharedPageText)return;sharedPageText=shared;sharedPageStyle?.remove();sharedPageStyle=shared?componentTools.style(styleRoot,shared,config.styleTokens[route]):null;}
+    else if(placement.sharedStyle && receivesSharedStyles && !sharesPageOwner){
+      // A page-owned virtual component already sees the page's shared exports.
+      // Only a separate shadow root needs imports; omit its own export.
+      const rules=[...(samePageDomain?componentTools.ruleTexts(config.externalStyleRules[pageRoute]||[]):[]),...componentTools.sharedRules(config,route)];
+      const unique=componentTools.uniqueRules(rules);
+      if(virtual)placement.sharedStyle.setRules(unique);
+      else placement.sharedStyle.textContent=componentTools.css(unique.join('\n'),instanceId,virtual,scopeId);
+    }
   }
 
   const queryTools=config.selectorQuery();
@@ -100,7 +163,7 @@ function createDomBackend(environment) {
   let renderRoots = new Set(), renderedData = {}, childCommits = [], incompleteTree = [];
   let activeRenderRevision;
   let desiredVisibility=!!placement?.visible;
-  let externalClasses = {}, inheritedRules = {},projectedNodes=[],slotNodes=new Map();
+  let externalClasses = {}, inheritedRules = [],projectedNodes=[],slotNodes=new Map();
   const request=(method,value)=>instances.request({version:1,ownerId:instanceId,method,...(value===undefined?{}:{value})});
   let treeRevision=0,pendingRelationMoves=[],confirmedTree=null;
   const elements = new WeakMap();
@@ -140,7 +203,7 @@ function createDomBackend(environment) {
   const textInputs=config.textInput(root,{Error:ErrorType,scope:instanceId,styleRoot,style,classes:classNames,accessoryHeight:element=>keyboardAccessories?.height(element)||0,live:node=>interactions.live(node),emit:emitNative,invalidate:node=>port.receiver.invalidateInput(node.viewNodeId),height:node=>{const match=/(?:^|;)\s*height\s*:\s*([^;]+)/i.exec(style(node.attrs.style,node.origin));return match?match[1]:'';}});
   const pageMeta=placement?undefined:config.pageMeta?.(root,{mount,Error:ErrorType,style,emit:emitNative,send:value=>request('page.meta',value),live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible()});
   const projection=config.projectionPlanner();
-  const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,activateButton:eventTools.activateButton,canvasTransfer:environment.canvasTransfer,accessibility,owner:scopeId});
+  const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,activateButton:eventTools.activateButton,canvasTransfer:environment.canvasTransfer,accessibility,owner:nodeOwners});
   const attributes=builtins.attributes;
   const template = templateFor(route);
   function normalizedPath(path) {
@@ -258,7 +321,10 @@ function createDomBackend(environment) {
   }
   function* patch(element, old, next) {
     if (next.tag === '#text') { if (old?.text !== next.text) element.nodeValue = next.text; return; }
-    next.eventView=eventView;elements.set(element, next); attributes(element, old?.attrs, next);a11y?.patch(element,next); bind(element, next);interactions.patch(element,next);textInputs.patch(element,next,old);
+    const oldClass=ancestorContext&&element.className;
+    next.eventView=eventView;elements.set(element, next); attributes(element, old?.attrs, next);
+    ancestorContext?.classChanged(element,oldClass);
+    a11y?.patch(element,next); bind(element, next);interactions.patch(element,next);textInputs.patch(element,next,old);
     if(next.tag==='web-view'){const pending=webViewControls.patch(element,next);if(pending?.then)yield pending;return;}
     if(next.tag==='camera'){cameraControls.patch(element,next);return;}
     if(next.tag==='video'){return;}
@@ -274,11 +340,11 @@ function createDomBackend(environment) {
         const isVirtual=!!descriptor.options?.virtualHost;if(isVirtual!==!!element.virtualRange)throw new Error('组件结构选项与静态声明不一致');
         const shadow=isVirtual?styleRoot:element.attachShadow({mode:'open'}),container=isVirtual?element:document.createElement('div');
         let css,externalStyle,sharedStyle;
-        if(componentTools){sharedStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);css=componentTools.style(shadow,isVirtual?config.componentScopedStyles[id]:config.componentStyles[id],descriptor.id,isVirtual,config.componentOptions?.[id]?.scopeId || id);externalStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);}
+        if(componentTools){const receives=(config.componentOptions?.[id]?.styleIsolation||'isolated')!=='isolated',usesPage=isVirtual&&componentTools.styleDomain(config,id)===componentTools.styleDomain(config,pageRoute)&&shadow===(document.head||document.body);if(receives&&!usesPage)sharedStyle=isVirtual?componentTools.sharedStyle(shadow,descriptor.id,config.componentOptions?.[id]?.scopeId || id):componentTools.style(shadow,'',descriptor.id);css=componentTools.style(shadow,componentStyleText(id,isVirtual),descriptor.id,isVirtual,config.componentOptions?.[id]?.scopeId || id);externalStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);}
         else{css=document.createElement('style');externalStyle=document.createElement('style');css.nonce=document.querySelector?.('style[nonce]')?.nonce||document.querySelector?.('script[nonce]')?.nonce||'';externalStyle.nonce=css.nonce;css.textContent=config.componentStyles[id];shadow.append(css,externalStyle);}
         if(!isVirtual){container.className='weapp-component-root';shadow.append(container);}
         const parking=isVirtual?componentTools.range():element;if(isVirtual)parking.projection=true;
-        record={id,instanceId:descriptor.id,identity:next.identity,externalClasses:descriptor.externalClasses,element,virtual:isVirtual,parking,styles:[sharedStyle,css,externalStyle].filter(Boolean),view:createView(descriptor.id,id,{mount:container,pageMount:placement?.pageMount||mount,generics:descriptor.generics,virtual:isVirtual,styleRoot:shadow,externalStyle,sharedStyle,pageRoute,parking,eventParent:()=>elements.get(element),parentId:port.logic.id,visible:desiredVisibility,lazyState})};
+        record={id,instanceId:descriptor.id,identity:next.identity,externalClasses:descriptor.externalClasses,element,virtual:isVirtual,parking,styles:[sharedStyle,css,externalStyle].filter(Boolean),view:createView(descriptor.id,id,{mount:container,pageMount:placement?.pageMount||mount,generics:descriptor.generics,virtual:isVirtual,styleRoot:shadow,appTypesInShadow:isVirtual?appTypesInShadow:eventTools.styleDomain(config,id)==='@app',ancestorContext:eventTools.styleDomain(config,id)==='@app'?ancestorContext:undefined,externalStyle,sharedStyle,pageRoute,parking,eventParent:()=>elements.get(element),parentId:port.logic.id,visible:desiredVisibility,lazyState})};
         components.set(element,record);visual.changed(instanceId);
       } else {
         if(!environment.remote&&metrics?.localRenderExperiment===true){
@@ -297,14 +363,14 @@ function createDomBackend(environment) {
         }
         yield request('component.properties',{id:record.instanceId,attrs:Object.fromEntries(Object.entries(next.attrs).filter(([,value])=>value!==undefined)),dataset:next.dataset,forced:next.forced,key:next.identity});
       }
-      const classes = {}, rules = {}, available = {...(config.externalStyleRules[route] || {}), ...inheritedRules};
+      const classes = {};
       for (const name of record.externalClasses) {
         const raw = next.attrs[name] === undefined ? '' : next.attrs[name];
         if (typeof raw !== 'string' || raw.length > 512) throw new Error('外部样式类需要有效字符串');
         classes[name] = classNames(raw).split(/\s+/).filter(Boolean);
         if (classes[name].length > 16 || classes[name].some(token => !/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(token))) throw new Error('外部样式类名无效');
-        for (const token of classes[name]) if (available[token]) rules[token] = available[token];
       }
+      const rules=eventTools.selectExternalRules(config.externalStyleRules[route]||[],inheritedRules,Object.values(classes).flat());
       record.view.setExternal(classes, rules);
       record.identity = next.identity;
       yield* patchChildren(record.parking,old?.children||[],next.children,next);record.view.project(next.children);
@@ -328,7 +394,7 @@ function createDomBackend(environment) {
       for(const node of released)releaseProjection(node,old);
       next._assigned=assigned;projection.link(next,assigned);for(const node of assigned)eventTools.markProjection(node,instanceId,true);
       if(virtual){
-        if(assigned.length){for(const node of old?.children||[]){yield* drop(node);node.element.remove();}next.children=[];for(const node of assigned)componentTools.move(node.element,element,null);return;}
+        if(assigned.length){for(const node of old?.children||[]){yield* drop(node);node.element.remove();}next.children=[];for(const node of assigned)componentTools.move(node.element,element,null);ancestorContext?.moved();return;}
       }
     }
     editorControls?.prepare(element);
@@ -387,44 +453,61 @@ function createDomBackend(environment) {
     if (node.viewNodeId) viewElements.set(node.viewNodeId, node.element);
     yield* patch(node.element, previous || null, node);
   }
+  function inspectBranch(node, sources) {
+    // These boundaries have host effects or special insertion/projection paths.
+    switch (node.tag) {
+      case 'web-view': case 'slot': case 'keyboard-accessory': case 'editor-portal': return false;
+    }
+    if (Object.hasOwn(usingMap, node.tag)) sources.add(usingMap[node.tag]);
+    return (node.children || []).every(child => inspectBranch(child, sources));
+  }
   function* patchChildren(parent, old, next,logicalParent=null) {
     const plan=reconciler.plan(old,next),removed=new Set(plan.removeFirst);
     const prepared = new Set();
-    // A page root is the visible surface, not a component slot. Keeping its
-    // obsolete branch mounted until Worker children acknowledge is observable
-    // as stale/overlapping layout during same-page state changes (for example
-    // results -> loading after a new search). Component slots still use the
-    // handoff below so their owner can finish detaching before replacement.
+    let swapped;
     if (environment.remote && plan.removeFirst.length && !parent.projection) {
-      // Prepare pure view branches early, but do not create a replacement
-      // component before its old keyed instance has detached. WeChat exposes
-      // detached(old) before created(new); pre-creating a component here
-      // reverses that order in Worker mode.
-      const containsComponent = node => Object.hasOwn(usingMap,node.tag);
+      // Different tags at the same unkeyed template position are alternate
+      // branches, not replacements of a keyed component instance. Keep the
+      // old frame visible while preparing a disjoint alternate off-DOM.
+      const sources = new Set();
+      const alternatives = new Map();
+      let stageable = true;
+      for (const oldNode of plan.removeFirst) {
+        const safe = inspectBranch(oldNode, sources);
+        stageable = stageable && safe;
+        if (safe && oldNode.key === undefined && oldNode.identity !== undefined) alternatives.set(oldNode.identity, oldNode);
+      }
+      const replacements = [];
       const firstCommit = childCommits.length;
       for (const {node, previous: candidate} of plan.entries) {
-        if (candidate || containsComponent(node)) continue;
+        if (candidate) continue;
+        const incoming = new Set();
+        if (!inspectBranch(node, incoming)) continue;
+        const oldNode = node.key === undefined ? alternatives.get(node.identity) : undefined;
+        // If either branch uses the same declared component source, or the
+        // change is a keyed list update, finish old lifetimes before creation.
+        if (incoming.size && (!stageable || (sources.size && (!oldNode || [...incoming].some(source => sources.has(source)))))) continue;
         yield* patchChild(node, null, logicalParent);
         prepared.add(node);
+        if (oldNode) replacements.push([oldNode, node]);
       }
       if (childCommits.length > firstCommit) yield Promise.all(childCommits.slice(firstCommit));
+      // Publish each ready alternate and remove its predecessor in one DOM
+      // turn, before an asynchronous destroy can let an empty frame paint.
+      for (const [oldNode, node] of replacements) {
+        const anchor = componentTools ? componentTools.physical(oldNode.element)[0] : oldNode.element;
+        if (!Array.prototype.includes.call(parent.childNodes, anchor)) continue;
+        if (componentTools) componentTools.move(node.element, parent, anchor);
+        else parent.insertBefore(node.element, anchor);
+        oldNode.element.remove();
+        (swapped ||= new Set()).add(oldNode);
+      }
     }
-    // Detach obsolete siblings before asynchronous component cleanup. In a remote
-    // Worker view, drop() may wait for component.destroy/web-view teardown. If the
-    // physical branch stays mounted until that acknowledgement, the old result
-    // grid remains in layout while the next branch is being prepared, which is
-    // observable as a transient overlap/reflow on repeated search and pagination.
-    // Detaching first preserves the same cleanup order while making the visible
-    // tree reflect the new branch immediately.
     for(const node of plan.removeFirst){
-      // Non-projected DOM containers are visible layout surfaces too. A keyed
-      // list replacement (for example, changing a search-result page) keeps the
-      // result grid itself, but replaces every book-card child. Waiting for each
-      // old component.destroy acknowledgement leaves old and new cards in the
-      // same layout pass. Detach all ordinary containers before asynchronous
-      // cleanup; projected slot ownership still uses the handoff path above.
+      // Keyed list replacements still leave layout before asynchronous
+      // cleanup; projected slots retain their separate ownership handoff.
       const detachFirst=environment.remote && !parent.projection;
-      if(detachFirst) node.element?.remove();
+      if(detachFirst && !swapped?.has(node)) node.element?.remove();
       yield* drop(node);
       if(!detachFirst) node.element?.remove();
     }
@@ -443,7 +526,7 @@ function createDomBackend(environment) {
       }
       else if(componentTools){if(cursor!==componentTools.physical(node.element)[0]){componentTools.move(node.element,parent,cursor);moved=true;}cursor=componentTools.after(parent,node.element);}
       else{const reference=parent.childNodes[index]||null;if(reference!==node.element){parent.insertBefore(node.element,reference);moved=true;}}
-      if(match&&moved){if(node.viewNodeId)pendingRelationMoves.push(node.viewNodeId);yield* notifyMoved(node);}
+      if(match&&moved){ancestorContext?.moved();if(node.viewNodeId)pendingRelationMoves.push(node.viewNodeId);yield* notifyMoved(node);}
     }
     for (const node of plan.removeLast) { yield* drop(node); node.element.remove(); }
   }
@@ -457,6 +540,7 @@ function createDomBackend(environment) {
     pageMeta?.validate(next);
     incompleteTree=next;
     yield* patchChildren(mount,previous,next);
+    if(ancestorContext&&mount.isConnected)ancestorContext.sync();
     previous=next;
     incompleteTree=[];
     const metaCommit=pageMeta?.update(next);if(metaCommit?.then)yield metaCommit;textInputs.flush(previous);keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();refreshControls();a11y?.flush();cameraControls?.flush();
@@ -525,10 +609,10 @@ function createDomBackend(environment) {
     // A newer slot patch may already own this element; an old slot must not clear it.
     if(!projection.release(node,slot,current))return;
     eventTools.markProjection(current,instanceId,false);
-    if(virtual)componentTools.move(current.element,placement.parking,null);
+    if(virtual){componentTools.move(current.element,placement.parking,null);ancestorContext?.moved();}
   }
   function project(nodes){const keep=new Set(nodes.map(node=>node.element));for(const record of slotNodes.values())for(const node of record.assigned)if(!keep.has(node.element))releaseProjection(node,record.node);projection.prepare(nodes);projectedNodes=nodes;slotNodes.clear();}
-  function setExternal(classes, rules) { externalClasses = classes; inheritedRules = rules; const css = [...new Set(Object.values(rules).flat())].join('\n'); if (placement?.externalStyle && placement.externalStyle.textContent !== css) placement.externalStyle.textContent = componentTools?componentTools.css(css,instanceId,virtual,scopeId):css; }
+  function setExternal(classes, rules) { externalClasses = classes; inheritedRules = rules; const css = eventTools.uniqueRules(eventTools.ruleTexts(rules)).join('\n'),resolved=componentTools?componentTools.css(css,instanceId,virtual,scopeId):css; if (placement?.externalStyle && placement.externalStyle.textContent !== resolved) placement.externalStyle.textContent = resolved; }
   function refreshControls(){interactions.flush();pickerControls?.flush();for(const record of components.values())record.view.refreshControls();}
   function visibility(value){
     desiredVisibility=value;
@@ -550,7 +634,7 @@ function createDomBackend(environment) {
   const interactive=()=>{if(!disposed){refreshCamera();pageMeta?.flush();textInputs.flush();keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();for(const element of viewElements.values())if(element.weappDeferredLoad&&element.weappDeferredLoad===element.getAttribute?.('src')&&element.complete&&element.naturalWidth){element.weappDeferredLoad=null;emitNative(element,'load',{width:element.naturalWidth,height:element.naturalHeight});}}};const interactiveTarget=mount.virtualRange?placement?.parking||document:mount;interactiveTarget.addEventListener?.('now-page-interactive',interactive);
   const resized=()=>{if(!disposed){pageMeta?.resize();schedule();}};root.addEventListener?.('resize',resized);
   const releaseImages=root.__nowImageResources?.subscribe(()=>{if(!disposed)schedule();});
-  function destroy(){if(disposed)return;lazyState.views.delete(schedule);pendingLazy.clear();if(!placement)lazyState.closed=true;webViewControls?.dispose();videoControls?.dispose();mapControls?.dispose();cameraControls?.dispose();a11y?.dispose();pageMeta?.dispose();virtualLists?.dispose();for(const entry of remoteImages.values())entry.task?.abort?.();remoteImages.clear();root.removeEventListener?.('resize',resized);interactiveTarget.removeEventListener?.('now-page-interactive',interactive);keyboardAccessories?.dispose();editorControls?.dispose();textInputs.dispose();interactions.disposeOwner(instanceId);project([]);pickerControls?.dispose();nativeControls?.dispose();interactiveControls?.dispose();layerControls?.dispose();disposed=true;releasePageStyle?.();sharedPageStyle?.remove();for(const style of ownedStyles)style.remove();releaseImages?.();callbacks=[];port.logic.destroy();return drive((function*(){yield* dropRenderTrees(false);components.clear();viewElements.clear();})());}
+  function destroy(){if(disposed)return;lazyState.views.delete(schedule);pendingLazy.clear();if(!placement)lazyState.closed=true;webViewControls?.dispose();videoControls?.dispose();mapControls?.dispose();cameraControls?.dispose();a11y?.dispose();pageMeta?.dispose();virtualLists?.dispose();for(const entry of remoteImages.values())entry.task?.abort?.();remoteImages.clear();root.removeEventListener?.('resize',resized);interactiveTarget.removeEventListener?.('now-page-interactive',interactive);keyboardAccessories?.dispose();editorControls?.dispose();textInputs.dispose();interactions.disposeOwner(instanceId);project([]);pickerControls?.dispose();nativeControls?.dispose();interactiveControls?.dispose();layerControls?.dispose();disposed=true;releaseAncestorHost?.();releasePageStyle?.();sharedPageStyle?.remove();for(const style of ownedStyles)style.remove();releaseImages?.();callbacks=[];port.logic.destroy();return drive((function*(){yield* dropRenderTrees(false);components.clear();viewElements.clear();})());}
   async function query(operations){
     const receipt=render();if(receipt&&!receipt.settled)await receipt.done;if(disposed)throw new ErrorType('视图已销毁',{code:'PAGE_UNLOADED'});
     const tools=queryTools,selector=config.componentSelector(message=>new ErrorType(message,{code:'INVALID_ARGUMENT'}));

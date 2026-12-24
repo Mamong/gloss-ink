@@ -44,7 +44,44 @@ function createComponentViews(root, logicalEvents) {
   let removed=false;
   return {get textContent(){return text;},remove(){if(removed)return;removed=true;if(!--entry.references){entry.element.remove();entries.delete(text);}}};
  }
- function merge(...tables){const out={};for(const table of tables)for(const [name,rules]of Object.entries(table||{}))(out[name]||=[]).push(...rules);return out;}
+ // Shared rules have component-type scopes, not instance scopes. Keep one
+ // ordered, reference-counted collection per style root; two virtual instances
+ // (including instances on retained pages) must not install the same rule twice.
+ const sharedStyles=new WeakMap();
+ function sharedStyle(target,id,scope){
+  let entry=sharedStyles.get(target);
+  if(!entry){entry={element:appendStyle(target,''),leases:new Map()};sharedStyles.set(target,entry);}
+  const lease={};entry.leases.set(lease,[]);let removed=false;
+  function update(){
+   // Retain the final occurrence, not the first insertion into a refcount map.
+   // A newly registered source can change the cascade from A,B to B,A.
+   const rules=[...entry.leases.values()].flat();
+   const text=[...new Set(rules.reverse())].reverse().join('\n');
+   if(entry.element.textContent!==text)entry.element.textContent=text;
+  }
+  return {setRules(rules){if(removed)return;entry.leases.set(lease,rules.map(rule=>css(rule,id,true,scope)));update();},remove(){if(removed)return;removed=true;entry.leases.delete(lease);if(!entry.leases.size){entry.element.remove();sharedStyles.delete(target);}else update();}};
+ }
+ // Preserve source ownership when importing shared component styles. A
+ // component already has its own stylesheet and must not import it again.
+ // Keep the final occurrence of equal exports to preserve the cascade.
+ function styleDomain(config,route){return config.styleDomains?.[route]||'@app';}
+ // Selection uses the stylesheet order, never WXML attribute/token order.
+ // An explicitly forwarded external class retains the inherited definition.
+ function selectExternalRules(own,inherited,names){
+  if(!names.length)return [];
+  if(!inherited.length){const selected=new Set(names);return own.filter(([name])=>name!==null&&selected.has(name));}
+  const forwarded=new Set(inherited.map(([name])=>name)),selected=new Set(names);
+  return [...own.filter(([name])=>!forwarded.has(name)),...inherited].filter(([name])=>name!==null&&selected.has(name));
+ }
+ function ruleTexts(rules){return rules.map(([,css])=>css);}
+ function uniqueRules(rules){return [...new Set([...rules].reverse())].reverse();}
+ function sharedRules(config,exclude,route=exclude){
+  const sources=config.sharedStyleSources || Object.keys(config.componentOptions||{});
+  const own=new Set(ruleTexts(config.externalStyleRules[exclude]||[]));
+  const domain=styleDomain(config,route);
+  const rules=sources.filter(source=>source!==exclude&&styleDomain(config,source)===domain&&config.componentOptions?.[source]?.styleIsolation==='shared').flatMap(source=>ruleTexts(config.externalStyleRules[source]||[])).filter(rule=>!own.has(rule));
+  return uniqueRules(rules);
+ }
  const ancestors=(...args)=>logicalEvents.path(...args);
  const key=binding=>logicalEvents.key(binding);
  function activateButton(element,event){
@@ -73,7 +110,7 @@ function createComponentViews(root, logicalEvents) {
   for(const type of ['click','input','change','focus','blur','keydown','touchstart','touchmove','touchend','touchcancel','touchforcechange','submit','reset','load','error',...(node.tag==='video'?['play','pause','ended','timeupdate','loadedmetadata','waiting','progress','seeking','seeked','durationchange','fullscreenchange']:[]),...(node.tag==='map'?['markertap','callouttap','controltap','regionchange','poitap','labeltap','anchorpointtap','updated']:[])])element.addEventListener(type,native);
   for(const binding of node.events||[])element.addEventListener('weapp:'+binding.name,native);
  }
- return {range,physical,move,after,markProjection,css,style,merge,bind,route,activateButton,path:ancestors,key,setGuard(value){guard=value;}};
+ return {range,physical,move,after,markProjection,css,style,sharedStyle,sharedRules,styleDomain,selectExternalRules,ruleTexts,uniqueRules,bind,route,activateButton,path:ancestors,key,setGuard(value){guard=value;}};
 }
 
 module.exports = createComponentViews;
