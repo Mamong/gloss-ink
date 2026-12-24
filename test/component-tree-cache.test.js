@@ -8,7 +8,7 @@ const ui = require('../packages/builtin-components');
 const dom = require('../packages/component-backend-dom');
 const compiler = require('../packages/template-compiler').createTemplateCompiler(ui.createBuiltinCatalog());
 const finish = receipt => receipt?.done || Promise.resolve();
-function fixture(t, {remote = false, intercept, nested = false, pageTemplate, childTemplate, resolveComponent} = {}) {
+function fixture(t, {remote = false, intercept, nested = false, pageTemplate, childTemplate, resolveComponent, childStyle = ''} = {}) {
   const browser = new JSDOM('<main id="weapp-root"></main>'), root = browser.window;
   root.scrollTo = () => {};
   const templates = {};
@@ -37,7 +37,7 @@ function fixture(t, {remote = false, intercept, nested = false, pageTemplate, ch
     };
     return remote ? Promise.resolve().then(invoke) : invoke();
   }};
-  const config = {templates, usingComponents: {page: {bench: 'child', leaf: 'leaf'}, child: {leaf: 'leaf'}, leaf: {}}, assets: {}, componentOptions: {}, externalStyleRules: {}, componentStyles: {child: '', leaf: ''}, styleTokens: {page: 'page', child: 'child', leaf: 'leaf'},
+  const config = {templates, usingComponents: {page: {bench: 'child', leaf: 'leaf'}, child: {leaf: 'leaf'}, leaf: {}}, assets: {}, componentOptions: {}, externalStyleRules: {}, componentStyles: {child: childStyle, leaf: ''}, styleTokens: {page: 'page', child: 'child', leaf: 'leaf'},
     componentViews: dom.createComponentViews, logicalEvents: core.createLogicalEvents, projectionPlanner: core.createProjectionPlanner, childReconciler: core.createChildReconciler, templateEvaluator: core.createTemplateEvaluator, builtinComponents: ui.createBrowserComponents,
     interactions: ui.createWeappInteractions, textInput: ui.createTextInputRuntime, formRuntime: ui.createFormRuntime, selectorQuery: dom.createSelectorQueryTools, componentSelector: core.createComponentSelector};
   const backend = dom.createDomBackend({root, config, remote, Error: core.ComponentError, viewProtocol: protocol, instances, visual: registry.visual, customEvents: new WeakMap()});
@@ -600,3 +600,55 @@ for (const applied of [false, true]) {
     }
   });
 }
+
+test('independent conditions keep the old presentation until the next one is prepared', {timeout: 5000}, async t => {
+  const events = [], snapshots = [];
+  const childStyle = '.child-value { color: red; }';
+  let f;
+  f = fixture(t, {
+    remote: true,
+    childStyle,
+    pageTemplate: '<view><bench wx:if="{{loading}}" id="loading"/><view wx:if="{{!loading}}" id="results"><leaf id="row"/></view><view wx:if="{{!loading}}" id="footer"/></view>',
+    resolveComponent(source) {
+      return {lifetimes: {
+        created() {events.push(source + ':created');},
+        attached() {
+          events.push(source + ':attached');
+          assert.equal(f.registry.select(f.page.id, source === 'child' ? '#loading' : '#row', false), this);
+        },
+        detached() {events.push(source + ':detached');},
+        ready() {events.push(source + ':ready');}
+      }};
+    },
+    intercept(message, run) {
+      if (message.method === 'component.create' || message.method === 'component.destroy') {
+        const doc = f.root.document;
+        const loading = doc.getElementById('loading');
+        snapshots.push({method: message.method, loading: !!loading, styled: loading?.shadowRoot.querySelector('style')?.textContent === childStyle,
+          inert: doc.getElementById('loading')?.inert === true, results: !!doc.getElementById('results'), footer: !!doc.getElementById('footer')});
+      }
+      return run();
+    }
+  });
+  await finish(f.view.show());
+  events.length = snapshots.length = 0;
+  await f.update({loading: true});
+  assert.deepEqual(events, ['child:created', 'child:attached', 'leaf:detached', 'child:ready']);
+  assert.deepEqual(snapshots, [
+    {method:'component.create', loading:false, styled:false, inert:false, results:true, footer:true},
+    {method:'component.destroy', loading:true, styled:true, inert:false, results:false, footer:false}
+  ]);
+
+  const loading = f.root.document.getElementById('loading');
+  events.length = snapshots.length = 0;
+  await f.update({loading: false});
+  assert.deepEqual(events, ['child:detached', 'leaf:created', 'leaf:attached', 'leaf:ready']);
+  assert.deepEqual(snapshots, [
+    {method:'component.destroy', loading:true, styled:true, inert:true, results:false, footer:false},
+    {method:'component.create', loading:true, styled:true, inert:true, results:false, footer:false}
+  ]);
+  assert.equal(f.root.document.getElementById('loading'), null);
+  assert.ok(!Array.from(loading.shadowRoot.querySelectorAll('style')).some(style => style.textContent === childStyle));
+  assert.ok(f.root.document.getElementById('results'));
+  assert.ok(f.root.document.getElementById('footer'));
+});

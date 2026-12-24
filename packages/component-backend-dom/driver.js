@@ -498,6 +498,44 @@ function createDomBackend(environment) {
       !previous && node.key === undefined && node.conditionGroups?.length && canPrepareBranch(node))) return;
     return {old: [outgoing], next: entries.slice(at, at + count).map(({node}) => node)};
   }
+  function independentConditionalHandoff(plan, old) {
+    // Only exchange one contiguous range with stable surrounding siblings.
+    // Separate wx:if roots are visited in template order, unlike wx:if/else.
+    const {removeFirst: outgoing, removeLast, entries} = plan;
+    const start = old.indexOf(outgoing[0]), end = start + outgoing.length;
+    const count = entries.length - old.length + outgoing.length;
+    if (removeLast.length || !((outgoing.length === 1 && count > 1) || (outgoing.length > 1 && count === 1))) return;
+    const incoming = entries.slice(start, start + count).map(({node}) => node);
+    if (!outgoing.every((node, i) => node === old[start + i]) || !entries.every(({previous}, i) =>
+      i < start ? previous === old[i] : i >= start + count ? previous === old[i - count + outgoing.length] : !previous)) return;
+    let parentPath;
+    function order(nodes) {
+      const result = [];
+      for (const node of nodes) {
+        if (node.key !== undefined || !node.conditionGroups?.length || !canPrepareBranch(node)) return;
+        const path = node.conditionGroups.at(-1).path, split = path.lastIndexOf('/');
+        const index = path.slice(split + 1);
+        parentPath ??= path.slice(0, split);
+        if (parentPath !== path.slice(0, split) || !/^\d+$/.test(index)) return;
+        result.push(Number(index));
+      }
+      return result;
+    }
+    const before = order(outgoing), after = order(incoming);
+    const increasing = indexes => indexes && indexes.every((value, i) => i === 0 || value > indexes[i - 1]);
+    if (!increasing(before) || !increasing(after)) return;
+    const enterFirst = after.at(-1) < before[0];
+    if (!enterFirst && !(before.at(-1) < after[0])) return;
+    return {old: outgoing, next: incoming, enterFirst, end};
+  }
+  function canRetainPresentation() {
+    // A retired branch can keep its DOM until the visual swap only if its
+    // descendants have no projection, native controller, or component teardown.
+    const passive = node => ['#text', 'view', 'text'].includes(node.tag) &&
+      !Object.hasOwn(usingMap, node.tag) && !Object.hasOwn(node.attrs || {}, 'animation') && (node.children || []).every(passive);
+    return isIdle() && previous.length > 0 && incompleteTree.length === 0 &&
+      !components.size && !projectedNodes.length && previous.every(passive);
+  }
   function placeKeyedRows(parent, range, cursor, moved) {
     // The normal cursor still repairs DOM moved independently of WXML. Use
     // the keyed plan only when this range actually exists in its old order.
@@ -586,20 +624,63 @@ function createDomBackend(environment) {
     yield* attachSegment(group.next);
     return true;
   }
+  function* commitIndependentConditional(parent, group, logicalParent, old, prepared, completed) {
+    const roots = group.old.map(node => node.element);
+    const anchor = firstPhysical(group.old[0]), follows = old.slice(group.end).find(node => node.viewNodeId);
+    if (!anchor || group.old.some(node => !node.viewNodeId || !node.element ||
+        (firstPhysical(node).parentNode || firstPhysical(node).parentElement) !== parent)) return false;
+    const parentId = logicalParent?.viewNodeId ?? null;
+    if (group.enterFirst) {
+      yield* prepareHandoff(group, logicalParent, prepared);
+      for (const node of group.next) insertRoot(parent, node, anchor);
+      for (const node of roots) node.remove();
+      // The earlier condition attaches before later conditions are retired.
+      // Keep them in the logic index until the new attached hooks finish.
+      yield* commitTreeSegment(parentId, group.old[0].viewNodeId, [], group.next);
+      yield* attachSegment(group.next);
+      for (const node of group.old) yield* drop(node);
+      yield* commitTreeSegment(parentId, follows?.viewNodeId ?? null, group.old, []);
+    } else {
+      // The earlier condition must detach before any new instance is created.
+      // Retain only an inert component's passive presentation.
+      const outgoing = group.old[0], element = outgoing.element, record = components.get(element);
+      if (group.old.length !== 1 || !record || outgoing.children?.length || !record.view.canRetainPresentation?.()) return false;
+      // Transfer the stylesheet leases to the outgoing presentation.
+      const styles = record.styles.splice(0);
+      for (const node of componentTools?.physical(element) || [element]) {
+        if (node.nodeType !== 1) continue;
+        node.inert = true;
+      }
+      try {
+        yield* drop(outgoing);
+        yield* prepareHandoff(group, logicalParent, prepared);
+        for (const node of group.next) insertRoot(parent, node, anchor);
+      } finally {
+        element.remove();
+        for (const style of styles) style.remove();
+      }
+    }
+    for (const node of group.old) completed.add(node);
+    return true;
+  }
   function* patchChildren(parent, old, next,logicalParent=null) {
     const plan=reconciler.plan(old,next),removed=new Set(plan.removeFirst);
     const prepared = new Set(), swapped = new Set(), completed = new Set();
     if (plan.removeFirst.length && !parent.projection) {
+      // Only publish intermediate indices for known, connected WXML siblings.
+      // Projection and controller-owned insertion targets keep the full commit.
+      const indexed = acknowledgedTreeRevision && parent.isConnected && !parent.virtualRange && !pendingRelationMoves.length &&
+        !plan.keyed.moves.length && (parent === mount || parent === logicalParent?.element && !Object.hasOwn(usingMap, logicalParent.tag));
       let handoffs = [...conditionalHandoffs(plan), ...plan.keyed.handoffs]
         .filter(group => group.old.every(canPrepareBranch) && group.next.every(canPrepareBranch));
       if (!handoffs.length && environment.remote && !plan.keyed.mixed.length) {
-        const fallback = plainConditionalHandoff(plan, old);
-        if (fallback) handoffs.push(fallback);
+        const independent = indexed && independentConditionalHandoff(plan, old);
+        if (!independent || !(yield* commitIndependentConditional(parent, independent, logicalParent, old, prepared, completed))) {
+          const fallback = plainConditionalHandoff(plan, old);
+          if (fallback) handoffs.push(fallback);
+        }
       }
-      // Only publish intermediate indices for known, connected WXML siblings.
-      // Projection and controller-owned insertion targets keep the full commit.
-      if (acknowledgedTreeRevision && parent.isConnected && !parent.virtualRange && !pendingRelationMoves.length && !plan.keyed.moves.length &&
-          (parent === mount || parent === logicalParent?.element && !Object.hasOwn(usingMap, logicalParent.tag))) {
+      if (indexed && completed.size === 0) {
         const indexes = new Map(old.map((node, i) => [node, i])), children = new Set(parent.childNodes), remainder = [];
         for (const group of handoffs) {
           const list = group.old[0]?.keyedRow?.list;
@@ -845,7 +926,7 @@ function createDomBackend(environment) {
     return !disposed && !dirty && !scheduled && !port.logic.isBroken() && !port.logic.inspect().pending &&
       [...components.values()].every(record => record.confirmedConnected === record.element.isConnected && record.view.isIdle());
   }
-  const api={refreshSharedStyles,refreshCamera,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),isIdle,editor:(nodeId,method,value)=>editorControls.execute(nodeId,method,value),canvasNode:nodeId=>{const found=viewElements.get(nodeId),element=found?.weappCanvas||found;if(disposed||!element||String(element.tagName).toUpperCase()!=='CANVAS')throw new ErrorType('画布节点已销毁',{code:'PAGE_UNLOADED'});return element;},back:()=>layerControls?.back()||false,project,query,render,schedule,pageLifetime,markChanges,setExternal,visibility,refreshControls,moved,
+  const api={canRetainPresentation,refreshSharedStyles,refreshCamera,camera:(method,value)=>cameraControls.execute(method,value),video:(method,value)=>video(method,value),map:(method,value)=>map(method,value),isIdle,editor:(nodeId,method,value)=>editorControls.execute(nodeId,method,value),canvasNode:nodeId=>{const found=viewElements.get(nodeId),element=found?.weappCanvas||found;if(disposed||!element||String(element.tagName).toUpperCase()!=='CANVAS')throw new ErrorType('画布节点已销毁',{code:'PAGE_UNLOADED'});return element;},back:()=>layerControls?.back()||false,project,query,render,schedule,pageLifetime,markChanges,setExternal,visibility,refreshControls,moved,
     show(reuse){mount.hidden=false;visibility(true);const receipt=render(reuse);pageLifetime('show');if(root.scrollTo)root.scrollTo(scroll[0],scroll[1]);return receipt;},
     hide(){visibility(false);pageLifetime('hide');scroll=[root.scrollX||0,root.scrollY||0];},
     destroy

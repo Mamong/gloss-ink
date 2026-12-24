@@ -94,6 +94,8 @@ export interface DomView {
   hide(): void;
   destroy(): void | Promise<unknown>;
   isIdle(): boolean;
+  /** Whether the mounted view can keep its passive DOM during logical teardown. */
+  canRetainPresentation(): boolean;
   refreshControls(): void;
   refreshCamera(): void;
   moved(): unknown;
