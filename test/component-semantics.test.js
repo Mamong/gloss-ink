@@ -49,6 +49,27 @@ for (const mode of modes) {
     controller.attach(); controller.destroy(); resolve(); await Promise.resolve();
     assert.deepEqual(trace, []);
   });
+  test(mode + ' deferred ready is one-shot and requires a successful first render receipt', async () => {
+    const trace = [], engine = load(mode).createComponentEngine();
+    for (const finish of ['resolve', 'reject', 'destroy']) {
+      let resolve, reject;
+      const done = new Promise((accept, fail) => {resolve = accept; reject = fail;});
+      const controller = engine.create({lifetimes: {ready() {trace.push(finish);}}}, 'deferred-ready', {attached: () => true}, {}, {}, () => {}, () => {});
+      controller.setView({render: () => ({settled: false, done}), markChanges() {}, destroy() {}});
+      try {
+        assert.equal(controller.attach(true).done, done);
+        controller.flushReady();
+        assert.equal(controller.pendingReady, false);
+        assert.ok(!trace.includes(finish));
+        if (finish === 'destroy') controller.destroy();
+        if (finish === 'reject') {const failure = new Error('view failed'); reject(failure); await assert.rejects(done, {message: 'view failed'});}
+        else {resolve(); await done;}
+        assert.equal(controller.pendingReady, finish === 'resolve');
+        controller.flushReady(); controller.flushReady();
+      } finally {controller.destroy();}
+    }
+    assert.deepEqual(trace, ['resolve']);
+  });
   test(mode + ' triggerEvent snapshots detail across the instance port', () => {
     const sent = [], engine = load(mode).createComponentEngine();
     const controller = engine.create({}, 'event-case', {attached: () => false}, {}, {}, (_name, detail) => sent.push(detail), () => {});

@@ -160,12 +160,12 @@ function createDomBackend(environment) {
 
   const queryTools=config.selectorQuery();
   const components = new Map(), pendingRoots = new Set(), viewElements = new Map();
-  let renderRoots = new Set(), renderedData = {}, childCommits = [], incompleteTree = [];
+  let renderRoots = new Set(), renderedData = {}, childCommits = [], incompleteTree = [], readyIds = [];
   let activeRenderRevision;
   let desiredVisibility=!!placement?.visible;
   let externalClasses = {}, inheritedRules = [],projectedNodes=[],slotNodes=new Map();
   const request=(method,value)=>instances.request({version:1,ownerId:instanceId,method,...(value===undefined?{}:{value})});
-  let treeRevision=0,pendingRelationMoves=[],confirmedTree=null;
+  let treeRevision=0, acknowledgedTreeRevision=0, pendingRelationMoves=[],confirmedTree=null;
   const elements = new WeakMap();
   // Native controls need physical visibility, not the logical event path's
   // receiver bit. A component can be created while its already-visible page
@@ -273,6 +273,8 @@ function createDomBackend(environment) {
         activeRenderRevision = settings.revision;
         try {
           if(settings.reset){
+            acknowledgedTreeRevision=0;
+            confirmedTree=null;
             yield* dropRenderTrees(true);
             pendingRelationMoves=[];
           }
@@ -405,10 +407,11 @@ function createDomBackend(environment) {
   function* dropRenderTrees(remove) {
     const dropped=new Set();
     // A failed patch may already have created nodes absent from the last complete tree.
-    for(const node of [...incompleteTree,...previous]){
-      yield* drop(node,dropped);
-      if(remove)node.element?.remove();
-    }
+    const roots = [...incompleteTree, ...previous];
+    for (const node of roots) yield* drop(node, dropped);
+    // Cleanup can wait on logic or native acknowledgments. Remove the old
+    // page roots together so a partial reset cannot leave just the footer.
+    if (remove) for (const node of roots) node.element?.remove();
     incompleteTree=[];
     previous=[];
   }
@@ -453,67 +456,231 @@ function createDomBackend(environment) {
     if (node.viewNodeId) viewElements.set(node.viewNodeId, node.element);
     yield* patch(node.element, previous || null, node);
   }
-  function inspectBranch(node, sources) {
+  function canPrepareBranch(node) {
     // These boundaries have host effects or special insertion/projection paths.
     switch (node.tag) {
       case 'web-view': case 'slot': case 'keyboard-accessory': case 'editor-portal': return false;
     }
-    if (Object.hasOwn(usingMap, node.tag)) sources.add(usingMap[node.tag]);
-    return (node.children || []).every(child => inspectBranch(child, sources));
+    return (node.children || []).every(canPrepareBranch);
+  }
+  function conditionalHandoffs(plan) {
+    const outgoing = new Map();
+    for (const node of plan.removeFirst) {
+      for (const {path, branch} of node.conditionGroups || []) {
+        if (!outgoing.has(path)) outgoing.set(path, {branch, old: [], next: []});
+        outgoing.get(path).old.push(node);
+      }
+    }
+    if (!outgoing.size) return [];
+    const handoffs = new Set();
+    for (const {node, previous} of plan.entries) {
+      if (previous) continue;
+      for (const {path, branch} of node.conditionGroups || []) {
+        const group = outgoing.get(path);
+        if (!group || group.branch === branch) continue;
+        group.next.push(node);
+        handoffs.add(group);
+        break; // Hand off the outermost changed branch as a unit.
+      }
+    }
+    return [...handoffs];
+  }
+  function plainConditionalHandoff(plan, old) {
+    // Independent wx:if siblings can still be a loading/results swap. Only
+    // stage an exact sibling gap when the outgoing branch has no user hooks.
+    if (plan.removeFirst.length !== 1) return;
+    const [outgoing] = plan.removeFirst;
+    const at = old.indexOf(outgoing), entries = plan.entries;
+    const plain = node => !Object.hasOwn(usingMap, node.tag) && (node.children || []).every(plain);
+    const count = entries.length - old.length + 1;
+    if (!outgoing.conditionGroups?.length || outgoing.key !== undefined || count < 1 || !plain(outgoing) || !canPrepareBranch(outgoing)) return;
+    if (!entries.every(({node, previous}, i) => i < at ? previous === old[i] : i >= at + count ? previous === old[i - count + 1] :
+      !previous && node.key === undefined && node.conditionGroups?.length && canPrepareBranch(node))) return;
+    return {old: [outgoing], next: entries.slice(at, at + count).map(({node}) => node)};
+  }
+  function placeKeyedRows(parent, range, cursor, moved) {
+    // The normal cursor still repairs DOM moved independently of WXML. Use
+    // the keyed plan only when this range actually exists in its old order.
+    const children = Array.from(parent.childNodes);
+    const first = node => node.element.virtualRange ? node.element.start : node.element;
+    const last = node => node.element.virtualRange ? node.element.end : node.element;
+    if (cursor !== first(range.old[0])) return cursor;
+    const start = children.indexOf(cursor);
+    if (start === -1) return cursor;
+    let i = start;
+    for (const node of range.old) {
+      if (children[i] !== first(node)) return cursor;
+      if (node.element.virtualRange) {
+        i = children.indexOf(last(node), i + 1);
+        if (i === -1) return cursor;
+      }
+      i++;
+    }
+    const end = children[i] || null;
+    for (const {roots, anchor} of range.operations) {
+      const reference = anchor ? first(anchor) : end;
+      for (const {node, previous} of roots) {
+        if (componentTools) componentTools.move(previous.element, parent, reference);
+        else parent.insertBefore(previous.element, reference);
+        moved.add(node);
+      }
+    }
+    return parent.childNodes[start] || null;
+  }
+  const firstPhysical = node => node.element.virtualRange ? node.element.start : node.element;
+  function insertRoot(parent, node, anchor) {
+    if (componentTools) componentTools.move(node.element, parent, anchor);
+    else parent.insertBefore(node.element, anchor);
+  }
+  function* prepareHandoff(group, logicalParent, prepared) {
+    const firstCommit = childCommits.length;
+    for (const node of group.next) {
+      if (prepared.has(node)) continue;
+      yield* patchChild(node, null, logicalParent);
+      prepared.add(node);
+    }
+    if (childCommits.length > firstCommit) yield Promise.all(childCommits.slice(firstCommit));
+  }
+  function* attachRecord(record, deferReady) {
+    const connected = record.element.isConnected;
+    if (connected && record.confirmedConnected === true) return;
+    const reply = yield request('component.attach', {id: record.instanceId, connected, ...(deferReady && connected ? {deferReady: true} : {})});
+    record.confirmedConnected = connected && reply?.attached === true;
+    if (record.confirmedConnected && reply.pendingReady) readyIds.push(record.instanceId);
+  }
+  function* attachSegment(roots) {
+    for (const node of roots) {
+      const record = components.get(node.element);
+      if (record) yield* attachRecord(record, true);
+      yield* attachSegment(node.children || []);
+    }
+  }
+  function segmentPosition(group, order, indexes, completed) {
+    const base = indexes.get(group.before || group.after || group.old[0]);
+    if (base === undefined || group.old.some(node => !indexes.has(node) || completed.has(node))) return;
+    const start = base + (group.after ? 1 : 0), excluding = new Set(group.old);
+    let anchor = null, before = null;
+    // Anchors are old WXML siblings. Previously inserted segments stay before
+    // their surviving anchor, so only removed old siblings need skipping.
+    for (let i = start; i < order.length; i++) {
+      const node = order[i];
+      if (completed.has(node)) continue;
+      anchor ??= firstPhysical(node);
+      if (!excluding.has(node) && node.viewNodeId) {before = node.viewNodeId; break;}
+    }
+    return {anchor, before};
+  }
+  function* commitHandoff(parent, group, logicalParent, order, indexes, prepared, completed) {
+    const position = segmentPosition(group, order, indexes, completed);
+    if (!position || position.anchor && (position.anchor.parentNode || position.anchor.parentElement) !== parent) return false;
+    yield* prepareHandoff(group, logicalParent, prepared);
+    // Keep the outgoing subtree visible while the incoming view is staged;
+    // publish both physical changes in a single task.
+    for (const node of group.next) insertRoot(parent, node, position.anchor);
+    for (const node of group.old) node.element.remove();
+    yield* commitTreeSegment(logicalParent?.viewNodeId ?? null, position.before, group.old, group.next);
+    for (const node of group.old) {
+      yield* drop(node);
+      completed.add(node);
+    }
+    yield* attachSegment(group.next);
+    return true;
   }
   function* patchChildren(parent, old, next,logicalParent=null) {
     const plan=reconciler.plan(old,next),removed=new Set(plan.removeFirst);
-    const prepared = new Set();
-    let swapped;
-    if (environment.remote && plan.removeFirst.length && !parent.projection) {
-      // Different tags at the same unkeyed template position are alternate
-      // branches, not replacements of a keyed component instance. Keep the
-      // old frame visible while preparing a disjoint alternate off-DOM.
-      const sources = new Set();
-      const alternatives = new Map();
-      let stageable = true;
-      for (const oldNode of plan.removeFirst) {
-        const safe = inspectBranch(oldNode, sources);
-        stageable = stageable && safe;
-        if (safe && oldNode.key === undefined && oldNode.identity !== undefined) alternatives.set(oldNode.identity, oldNode);
+    const prepared = new Set(), swapped = new Set(), completed = new Set();
+    if (plan.removeFirst.length && !parent.projection) {
+      let handoffs = [...conditionalHandoffs(plan), ...plan.keyed.handoffs]
+        .filter(group => group.old.every(canPrepareBranch) && group.next.every(canPrepareBranch));
+      if (!handoffs.length && environment.remote && !plan.keyed.mixed.length) {
+        const fallback = plainConditionalHandoff(plan, old);
+        if (fallback) handoffs.push(fallback);
       }
-      const replacements = [];
+      // Only publish intermediate indices for known, connected WXML siblings.
+      // Projection and controller-owned insertion targets keep the full commit.
+      if (acknowledgedTreeRevision && parent.isConnected && !parent.virtualRange && !pendingRelationMoves.length && !plan.keyed.moves.length &&
+          (parent === mount || parent === logicalParent?.element && !Object.hasOwn(usingMap, logicalParent.tag))) {
+        const indexes = new Map(old.map((node, i) => [node, i])), children = new Set(parent.childNodes), remainder = [];
+        for (const group of handoffs) {
+          const list = group.old[0]?.keyedRow?.list;
+          const eligible = list && group.old.every(node => node.keyedRow?.list === list && children.has(firstPhysical(node))) &&
+            group.next.every(node => node.keyedRow?.list === list);
+          if (!eligible || !(yield* commitHandoff(parent, group, logicalParent, old, indexes, prepared, completed))) remainder.push(group);
+        }
+        // Only use the segmented schedule for one unambiguous mixed loop in
+        // this sibling list. Reorders with competing moves retain the normal
+        // path until their topology and lifecycle can be committed together.
+        if (!handoffs.length && plan.keyed.mixed.length === 1) {
+          const [segments] = plan.keyed.mixed;
+          const outgoing = segments.flatMap(group => group.old);
+          const present = node => children.has(firstPhysical(node));
+          if (outgoing.length === removed.size && outgoing.every(node => removed.has(node) && canPrepareBranch(node) && present(node)) &&
+              segments.every(group => group.next.every(canPrepareBranch) && present(group.before || group.after))) {
+            yield* prepareHandoff({next: segments.flatMap(group => group.next)}, logicalParent, prepared);
+            for (const group of segments) {
+              if (!(yield* commitHandoff(parent, group, logicalParent, old, indexes, prepared, completed)))
+                throw new ErrorType('组件列表增量范围已失效', {code:'INSTANCE_TREE'});
+            }
+          }
+        }
+        handoffs = remainder;
+      }
       const firstCommit = childCommits.length;
-      for (const {node, previous: candidate} of plan.entries) {
-        if (candidate) continue;
-        const incoming = new Set();
-        if (!inspectBranch(node, incoming)) continue;
-        const oldNode = node.key === undefined ? alternatives.get(node.identity) : undefined;
-        // If either branch uses the same declared component source, or the
-        // change is a keyed list update, finish old lifetimes before creation.
-        if (incoming.size && (!stageable || (sources.size && (!oldNode || [...incoming].some(source => sources.has(source)))))) continue;
+      for (const group of handoffs) for (const node of group.next) {
         yield* patchChild(node, null, logicalParent);
         prepared.add(node);
-        if (oldNode) replacements.push([oldNode, node]);
       }
       if (childCommits.length > firstCommit) yield Promise.all(childCommits.slice(firstCommit));
-      // Publish each ready alternate and remove its predecessor in one DOM
-      // turn, before an asynchronous destroy can let an empty frame paint.
-      for (const [oldNode, node] of replacements) {
-        const anchor = componentTools ? componentTools.physical(oldNode.element)[0] : oldNode.element;
-        if (!Array.prototype.includes.call(parent.childNodes, anchor)) continue;
-        if (componentTools) componentTools.move(node.element, parent, anchor);
-        else parent.insertBefore(node.element, anchor);
-        oldNode.element.remove();
-        (swapped ||= new Set()).add(oldNode);
+      // Publish all roots of each prepared branch and remove its predecessor
+      // in the same DOM task, without waiting for asynchronous old cleanup.
+      if (handoffs.length) {
+        const first = node => componentTools ? componentTools.physical(node.element)[0] : node.element;
+        const live = new Set(parent.childNodes);
+        for (const group of handoffs) {
+          let anchor = group.old.map(first).find(node => live.has(node));
+          if (!anchor) continue;
+          if (group.before) {
+            anchor = first(group.before);
+            if (!live.has(anchor)) continue;
+          } else if (group.after) {
+            const end = group.after.element;
+            if (!live.has(first(group.after))) continue;
+            anchor = componentTools ? componentTools.after(parent, end) :
+              parent.childNodes[Array.prototype.indexOf.call(parent.childNodes, end) + 1] || null;
+          }
+          for (const node of group.next) {
+            if (componentTools) componentTools.move(node.element, parent, anchor);
+            else parent.insertBefore(node.element, anchor);
+          }
+          for (const node of group.old) {
+            live.delete(first(node));
+            node.element.remove();
+            swapped.add(node);
+          }
+        }
       }
     }
     for(const node of plan.removeFirst){
-      // Keyed list replacements still leave layout before asynchronous
-      // cleanup; projected slots retain their separate ownership handoff.
+      if (completed.has(node)) continue;
+      // Projected slots retain their separate ownership handoff.
       const detachFirst=environment.remote && !parent.projection;
-      if(detachFirst && !swapped?.has(node)) node.element?.remove();
+      if(detachFirst && !swapped.has(node)) node.element?.remove();
       yield* drop(node);
-      if(!detachFirst) node.element?.remove();
+      if(!detachFirst && !swapped.has(node)) node.element?.remove();
     }
     let cursor=componentTools?parent.childNodes[0]||null:null;
     const projectedOrder=parent.projection?old.filter(node=>!removed.has(node)).map(node=>node.element):null;
+    const movedByPlan = new Set();
+    const keyedMoves = parent.projection || logicalParent?.tag === 'editor' ? [] : plan.keyed.moves;
+    let moveIndex = 0;
     for (let index = 0; index < next.length; index++) {
+      const range = keyedMoves[moveIndex];
+      if (range?.start === index) {
+        moveIndex++;
+        if (range.old.every(canPrepareBranch)) {
+          cursor = placeKeyedRows(parent, range, componentTools ? cursor : parent.childNodes[index], movedByPlan);
+        }
+      }
       const {node,previous:candidate}=plan.entries[index],match=!!candidate;
       if (!prepared.has(node)) yield* patchChild(node, candidate, logicalParent);
       let moved=false;
@@ -526,13 +693,14 @@ function createDomBackend(environment) {
       }
       else if(componentTools){if(cursor!==componentTools.physical(node.element)[0]){componentTools.move(node.element,parent,cursor);moved=true;}cursor=componentTools.after(parent,node.element);}
       else{const reference=parent.childNodes[index]||null;if(reference!==node.element){parent.insertBefore(node.element,reference);moved=true;}}
-      if(match&&moved){ancestorContext?.moved();if(node.viewNodeId)pendingRelationMoves.push(node.viewNodeId);yield* notifyMoved(node);}
+      if(match&&(moved||movedByPlan.has(node))){ancestorContext?.moved();if(node.viewNodeId)pendingRelationMoves.push(node.viewNodeId);yield* notifyMoved(node);}
     }
     for (const node of plan.removeLast) { yield* drop(node); node.element.remove(); }
   }
   function* renderDOM() {
     if (disposed) return;
     childCommits=[];
+    readyIds=[];
     // Reset this render’s WXS budget; evaluation is synchronous before any DOM yield.
     template.wxs?.reset();
     const evaluated=evaluator.evaluate(renderedData,renderRoots),next=config.componentPlaceholders?placeholderNodes(evaluated.nodes):evaluated.nodes,templateCalls=evaluated.templateCalls;if(metrics){metrics.viewRenders=(metrics.viewRenders||0)+1;metrics.viewNodes=(metrics.viewNodes||0)+next.length;metrics.templateCalls=(metrics.templateCalls||0)+templateCalls;}
@@ -545,13 +713,22 @@ function createDomBackend(environment) {
     incompleteTree=[];
     const metaCommit=pageMeta?.update(next);if(metaCommit?.then)yield metaCommit;textInputs.flush(previous);keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();refreshControls();a11y?.flush();cameraControls?.flush();
     yield* commitTree();
-    for(const record of components.values()){
-      const connected=record.element.isConnected;
-      // Only a successful logical attach can establish the connected cache.
-      // Unattached ancestors and disconnected DOM must still be retried.
-      if(connected&&record.confirmedConnected===true)continue;
-      const reply=yield request('component.attach',{id:record.instanceId,connected});
-      record.confirmedConnected=connected&&reply?.attached===true;
+    // Keep attach receipts individually acknowledged (including Worker view
+    // progress). Defer only ready hooks when this owner attaches siblings.
+    const toAttach = [];
+    let connectedCount = 0;
+    for (const record of components.values()) {
+      const connected = record.element.isConnected;
+      if (connected && record.confirmedConnected) continue;
+      toAttach.push(record);
+      if (connected) connectedCount++;
+    }
+    const deferReady = connectedCount > 1 || readyIds.length > 0;
+    for (const record of toAttach) yield* attachRecord(record, deferReady);
+    // Bounded packets avoid replacing per-component receipts with one long
+    // blocking cross-thread request. Every attached hook has already run.
+    for (let offset = 0; offset < readyIds.length; offset += 64) {
+      yield request('component.ready', {ids: readyIds.slice(offset, offset + 64)});
     }
     forms.sync(previous);
     if(childCommits.length)return Promise.all(childCommits).then(()=>virtualLists?.flush());
@@ -588,18 +765,39 @@ function createDomBackend(environment) {
     if(callback)callbacks.push(callback);if(scheduled)return;scheduled=true;
     Promise.resolve().then(()=>{scheduled=false;if(disposed)return;const ready=callbacks;callbacks=[];let receipt;try{receipt=render();}catch(error){request('callback.cancel',{ids:ready});throw error;}const finish=()=>{if(!disposed)ready.forEach(callback=>request('callback',{id:callback}));};if(receipt&&!receipt.settled)receipt.done.then(finish,error=>{if(!disposed){request('callback.cancel',{ids:ready});throw error;}});else finish();});
   }
-  function* commitTree(){
+  function collectTree(roots, parentId) {
     const nodes=[];
     function walk(values,parentNodeId){for(const node of values){if(node.viewNodeId){const component=components.get(node.element);nodes.push({nodeId:node.viewNodeId,parentNodeId,tag:node.tag,elementId:string(node.attrs.id),classes:node.element.className.split(/\s+/).filter(Boolean),...(component?{componentId:component.instanceId}:{})});walk(node.children||[],node.viewNodeId);}else walk(node.children||[],parentNodeId);}}
-    walk(previous,null);
+    walk(roots,parentId);
+    return nodes;
+  }
+  function* commitTreeSegment(parentNodeId, before, outgoing, incoming) {
+    const baseRevision = acknowledgedTreeRevision;
+    const nodes = collectTree(incoming, parentNodeId), remove = outgoing.flatMap(node => node.viewNodeId ? [node.viewNodeId] : []);
+    if (!nodes.length && !remove.length) return;
+    const revision = ++treeRevision;
+    const delta = {revision, baseRevision, parentNodeId, before, remove, nodes};
+    acknowledgedTreeRevision=0;
+    confirmedTree=null;
+    if (metrics) {
+      metrics.treeSegments=(metrics.treeSegments||0)+1;
+      metrics.treeSegmentNodes=(metrics.treeSegmentNodes||0)+nodes.length;
+    }
+    const reply = yield request('tree.commit', delta);
+    if (reply?.revision !== revision) throw new ErrorType('组件节点增量未被确认', {code:'INSTANCE_TREE'});
+    acknowledgedTreeRevision=revision;
+  }
+  function* commitTree(){
+    const nodes=collectTree(previous,null);
     const snapshot=JSON.stringify(nodes),moved=pendingRelationMoves.filter(id=>nodes.some(node=>node.nodeId===id));pendingRelationMoves=[];
     // Reuse only an acknowledged topology. Movement still carries relation hooks,
     // even when the final logical node list is unchanged.
     if(snapshot===confirmedTree&&!moved.length)return;
     if(metrics){metrics.treeCommits=(metrics.treeCommits||0)+1;metrics.treeNodes=(metrics.treeNodes||0)+nodes.length;metrics.treeBytes=(metrics.treeBytes||0)+snapshot.length;}
     confirmedTree=null;
+    acknowledgedTreeRevision=0;
     const revision=++treeRevision,reply=yield request('tree.commit',{revision,nodes,moved});
-    if(reply?.revision===revision)confirmedTree=snapshot;
+    if(reply?.revision===revision){confirmedTree=snapshot;acknowledgedTreeRevision=revision;}
   }
   function pageLifetime(name,value){if(environment.remote)return {};return request('lifecycle',{name,...(value===undefined?{}:{value})});}
   function markChanges(patch) { dirty=true;Object.keys(patch).forEach(path => pendingRoots.add(path.split(/[.\[]/)[0])); }
