@@ -1,16 +1,19 @@
 "use strict";
 function createBrowserAttributes(options){
  const {root,Error:ErrorType=Error,textInputs={value:()=>false},string=value=>value==null?'':String(value),style=value=>string(value),classNames=value=>string(value),asset=()=>{throw new ErrorType('缺少资源解析接口',{code:'INVALID_ARGUMENT'});},remoteImages=new Map(),deferImage=()=>false,schedule=()=>{},live=()=>true,registry,canvasTransfer,accessibility,owner}=options;
+ const ownerClass=token=>{token=String(token);return 'data-v-'+(/^p[a-f0-9]{12}$/.test(token)?token.slice(1):token);};
+ const ownerClasses=value=>String(value??'').trim().split(/\s+/).filter(Boolean).map(ownerClass);
+ const builtinClasses=Object.freeze({input:'weapp-input',textarea:'weapp-textarea',checkbox:'weapp-checkbox-input',radio:'weapp-radio-input',switch:'weapp-switch-input',image:'weapp-image',label:'weapp-label',form:'weapp-form','page-container':'weapp-page-container'});
+ const classesFor=(tag,attrs)=>[builtinClasses[tag],'weapp-'+tag,tag==='switch'&&attrs?.type==='checkbox'?'weapp-checkbox-input':null].filter(Boolean);
  const environment={canvasTransfer};
   function attributes(element, old, node) {
-    const next = node.attrs;accessibility?.validate(next);
-    if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.className='weapp-'+node.tag+(next.class?' '+classNames(next.class):'');return;}
-    if(owner!==undefined)element.setAttribute('data-weapp-owner',owner);
-    element.className = 'weapp-' + node.tag + (next.class ? ' ' + classNames(next.class) : '');
+    const next = node.attrs;accessibility?.validate(next);const imageElement=element.weappImageContent||element;
+    if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.setAttribute?.('data-now-component',node.tag);element.className=[next.class&&classNames(next.class),...classesFor(node.tag,next),...ownerClasses(owner)].filter(Boolean).join(' ');return;}
+    element.setAttribute('data-now-component',node.tag);element.className = [next.class&&classNames(next.class),...classesFor(node.tag,next),...ownerClasses(owner)].filter(Boolean).join(' ');
     for (let name of new Set([...Object.keys(old || {}), ...Object.keys(next)])) {
       if(node.tag==='web-view'&&name==='src')continue;
       const value = next[name];if(accessibility&&(name.startsWith('aria-')||name==='tabindex'))continue;if(node.tag==='picker'&&['mode','range','range-key','value','start','end','fields','disabled'].includes(name))continue; if (name === 'animation') continue; if (name === 'class' || Object.is(old?.[name], value) && !(name==='src'&&/^(?:(?:nowfile|nowsaved):|https:)\/\//.test(String(value))) && !node.forced?.includes(name)) continue;
-      if(node.tag==='switch'&&name==='type'){if(!['switch','checkbox'].includes(value))throw new ErrorType('switch.type只支持switch/checkbox',{code:'INVALID_ARGUMENT'});element.setAttribute('data-weapp-switch-type',String(value));continue;}
+      if(node.tag==='switch'&&name==='type'){if(value==null){element.removeAttribute('switch-type');continue;}if(!['switch','checkbox'].includes(value))throw new ErrorType('switch.type只支持switch/checkbox',{code:'INVALID_ARGUMENT'});element.setAttribute('switch-type',String(value));continue;}
       if(node.tag==='swiper-item'&&name==='skip-hidden-item-layout'){if(typeof value!=='boolean')throw new ErrorType('swiper-item.skip-hidden-item-layout需要boolean',{code:'INVALID_ARGUMENT'});element.setAttribute('data-now-skip-hidden',String(value));continue;}
       if(node.tag==='form'&&name==='report-submit-timeout'){const timeout=Number(value);if(!Number.isFinite(timeout)||timeout<0||timeout>60000)throw new ErrorType('form.report-submit-timeout需要0–60000数值',{code:'INVALID_ARGUMENT'});element.setAttribute('data-now-report-submit-timeout',String(timeout));continue;}
       if (name === 'style') { element.style.cssText=style(value,node.origin); continue; }
@@ -24,9 +27,9 @@ function createBrowserAttributes(options){
       if (['hidden', 'disabled', 'checked'].includes(name)) { element[name] = !!value; continue; }
       if(['focus','auto-focus','cursor','selection-start','selection-end','cursor-color','placeholder-class','placeholder-style'].includes(name))continue;
       if(node.tag==='text'&&['selectable','user-select','space','decode','overflow','max-lines','select-on-gesture'].includes(name))continue;
-      if (name === 'background-size'&&node.tag==='image'){element.style.backgroundSize=string(value);continue;}
+      if (name === 'background-size'&&node.tag==='image'){(element.weappImageWrapper||imageElement).style.backgroundSize=string(value);continue;}
       if (name === 'fade-in' && node.tag==='image') { if(typeof value!=='boolean') throw new ErrorType('image.fade-in需要boolean',{code:'INVALID_ARGUMENT'}); element.dataset.nowFadeIn=String(value); continue; }
-      if (name === 'preload' && node.tag==='image') { if(typeof value!=='boolean') throw new ErrorType('image.preload需要boolean',{code:'INVALID_ARGUMENT'}); element.loading=value?'eager':'lazy'; continue; }
+      if (name === 'preload' && node.tag==='image') { if(typeof value!=='boolean') throw new ErrorType('image.preload需要boolean',{code:'INVALID_ARGUMENT'}); imageElement.loading=value?'eager':'lazy'; element.loading=imageElement.loading; continue; }
       if (name === 'forceHttps' && node.tag==='image') { if(typeof value!=='boolean') throw new ErrorType('image.forceHttps需要boolean',{code:'INVALID_ARGUMENT'}); continue; }
       if (name === 'webp' && node.tag==='image') { if(typeof value!=='boolean') throw new ErrorType('image.webp需要boolean',{code:'INVALID_ARGUMENT'}); continue; }
       if (name === 'show-menu-by-longpress' && node.tag==='image') { if(typeof value!=='boolean') throw new ErrorType('image.show-menu-by-longpress需要boolean'); element.dataset.nowImageMenu=String(value); continue; }
@@ -46,24 +49,34 @@ function createBrowserAttributes(options){
         if(next.forceHttps&&/^http:\/\//i.test(source))throw new ErrorType('image.forceHttps拒绝http图片',{code:'INVALID_ARGUMENT'});
         const url=asset(value,node.origin),changed=element.weappImageRequest!==source;
         if(changed){
-          element.weappImageRequest=source;element.weappImageGeneration=(element.weappImageGeneration||0)+1;element.weappImageErrorGeneration=null;
+          element.weappImageRequest=source;element.weappImageGeneration=(element.weappImageGeneration||0)+1;element.weappImageErrorGeneration=null;element.weappImageLoaded=false;
           if(element.weappImageReveal){element.removeEventListener('load',element.weappImageReveal);element.weappImageReveal=null;}
-          element.style.opacity=next['fade-in']===false?'1':'0';
+          imageElement.style.opacity=next['fade-in']===false?'1':'0';element.style.opacity=imageElement.style.opacity;
         }
         const generation=element.weappImageGeneration;
         if(url){
-          if(element.getAttribute('src')!==url){
+          const background='url('+JSON.stringify(String(url))+')';
+          if(imageElement.style.backgroundImage!==background){
             let reveal;
             if(next['fade-in']!==false){
-              if(element.weappImageReveal)element.removeEventListener('load',element.weappImageReveal);
-              reveal=()=>{element.removeEventListener('load',reveal);if(element.weappImageReveal===reveal)element.weappImageReveal=null;if(element.weappImageGeneration!==generation)return;element.style.opacity='1';};
+              reveal=()=>{element.removeEventListener('load',reveal);if(element.weappImageReveal===reveal)element.weappImageReveal=null;if(element.weappImageGeneration!==generation)return;element.weappImageLoaded=true;imageElement.style.opacity='1';element.style.opacity='1';};
               element.weappImageReveal=reveal;element.addEventListener('load',reveal);
+              if(typeof root.Image==='function'){
+                const preload=new root.Image();
+                preload.onload=()=>{
+                  reveal();
+                  if(live()&&element.isConnected&&element.weappImageGeneration===generation)element.dispatchEvent(new root.CustomEvent('load',{detail:{width:Number(preload.naturalWidth)||0,height:Number(preload.naturalHeight)||0}}));
+                };
+                preload.onerror=()=>{
+                  if(live()&&element.isConnected&&element.weappImageGeneration===generation)element.dispatchEvent(new root.CustomEvent('error',{detail:{errMsg:'image:fail load failed'}}));
+                };
+                preload.src=url;element.weappImagePreload=preload;
+              }
             }
-            element.setAttribute('src',url);
-            if(reveal&&element.complete&&element.naturalWidth)Promise.resolve().then(reveal);
-          }else if(next['fade-in']!==false&&element.complete&&element.naturalWidth&&element.style.opacity==='0')element.style.opacity='1';
+            imageElement.style.backgroundImage=background;element.setAttribute('src',url);
+          }else if(next['fade-in']!==false&&element.weappImageLoaded){imageElement.style.opacity='1';element.style.opacity='1';}
         }else{
-          if(element.getAttribute('src'))element.removeAttribute('src');
+          imageElement.style.backgroundImage='';element.removeAttribute('src');
           const failure=remoteImages.get(source)?.error?{message:remoteImages.get(source).error}:root.__nowImageResources?.error(source);
           if(failure&&element.weappImageErrorGeneration!==generation){
             element.weappImageErrorGeneration=generation;
@@ -73,16 +86,20 @@ function createBrowserAttributes(options){
         continue;
       }
       if (node.tag === 'button' && name === 'size') {
-        if (value == null) {
-          element.removeAttribute('size');
-          element.removeAttribute('data-weapp-size');
-        } else {
-          element.setAttribute('size', string(value));
-          element.setAttribute('data-weapp-size', string(value));
-        }
+        if (value == null) element.removeAttribute('size');
+        else element.setAttribute('size', string(value));
         continue;
       }
-      if (['type', 'plain', 'loading'].includes(name) && node.tag === 'button') { element.setAttribute('data-weapp-' + name, string(value)); continue; }
+      if (name === 'type' && node.tag === 'button') {
+        if (value == null || value === false) element.removeAttribute('type');
+        else element.setAttribute('type', string(value));
+        continue;
+      }
+      if (['plain', 'loading'].includes(name) && node.tag === 'button') {
+        if (value == null || value === false) element.removeAttribute(name);
+        else element.setAttribute(name, value === true ? '' : string(value));
+        continue;
+      }
       if (name === 'type' && node.tag === 'input') { element.type = ['digit', 'idcard'].includes(value) ? 'text' : value || 'text'; if (value === 'digit') element.setAttribute('inputmode', 'decimal'); continue; }
       if (name === 'password') { if (value) element.type = 'password'; else if (old?.password) element.type = string(next.type || 'text'); continue; }
       if (name === 'maxlength' && Number(value) < 0) { element.removeAttribute('maxlength'); continue; }

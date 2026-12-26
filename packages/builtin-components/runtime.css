@@ -1,0 +1,112 @@
+/* WeChat-compatible document baseline and safe-area units. */
+:root { --weapp-rpx: calc(100vw / 750); }
+
+/* Shared hidden behavior. */
+[hidden] { display: none !important; }
+
+/* Button loading indicator. */
+now-weapp-button[loading]::before { content:"";display:inline-block;vertical-align:middle;margin:-.2em .34em 0 0;box-sizing:border-box;width:18px;height:18px;background:currentColor;-webkit-mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2018%2018%22%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%221.0%22%20transform%3D%22rotate%280%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.929%22%20transform%3D%22rotate%2830%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.857%22%20transform%3D%22rotate%2860%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.786%22%20transform%3D%22rotate%2890%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.714%22%20transform%3D%22rotate%28120%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.643%22%20transform%3D%22rotate%28150%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.571%22%20transform%3D%22rotate%28180%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.5%22%20transform%3D%22rotate%28210%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.429%22%20transform%3D%22rotate%28240%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.357%22%20transform%3D%22rotate%28270%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.286%22%20transform%3D%22rotate%28300%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.214%22%20transform%3D%22rotate%28330%209%209%29%22%2F%3E%3C%2Fsvg%3E");mask-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2018%2018%22%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%221.0%22%20transform%3D%22rotate%280%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.929%22%20transform%3D%22rotate%2830%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.857%22%20transform%3D%22rotate%2860%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.786%22%20transform%3D%22rotate%2890%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.714%22%20transform%3D%22rotate%28120%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.643%22%20transform%3D%22rotate%28150%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.571%22%20transform%3D%22rotate%28180%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.5%22%20transform%3D%22rotate%28210%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.429%22%20transform%3D%22rotate%28240%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.357%22%20transform%3D%22rotate%28270%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.286%22%20transform%3D%22rotate%28300%209%209%29%22%2F%3E%3Crect%20x%3D%228%22%20y%3D%220%22%20width%3D%222%22%20height%3D%225%22%20rx%3D%221%22%20opacity%3D%220.214%22%20transform%3D%22rotate%28330%209%209%29%22%2F%3E%3C%2Fsvg%3E");-webkit-mask-size:100% 100%;mask-size:100% 100%;opacity:.4;animation:weapp-spin 1s linear infinite; }
+@keyframes weapp-spin { to { transform: rotate(360deg); } }
+
+/* Navigator root and interaction states. */
+now-weapp-navigator { cursor: pointer; }
+now-weapp-navigator:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; } }
+
+.weapp-rich-text-root * {margin:0;}
+
+/* Picker and picker-view. */
+now-weapp-picker {cursor:pointer;}
+now-weapp-picker[aria-disabled="true"] {cursor:default;}
+now-weapp-picker:focus-visible {outline:2px solid #07c160;outline-offset:2px;}
+
+
+/* Choice controls use the platform defaults for their geometry and state.
+ * Keep only browser-accessibility supplements here. */
+input.weapp-switch-input:focus-visible,input.weapp-checkbox-input:focus-visible,input.weapp-radio-input:focus-visible {outline:2px solid #1677ff;outline-offset:3px;}
+@media (forced-colors:active) {
+  input.weapp-switch-input,input.weapp-checkbox-input,input.weapp-radio-input {-webkit-appearance:auto;appearance:auto;forced-color-adjust:auto;}
+  input.weapp-switch-input::before,input.weapp-checkbox-input::after,input.weapp-radio-input::after {display:none;}
+}
+
+
+input.weapp-input,textarea.weapp-textarea {min-width:0;max-width:100%;line-height:1.5;caret-color:currentColor;}
+
+div.weapp-canvas{touch-action:none;}
+
+now-weapp-root-portal[data-now-portal-active="true"]>*{pointer-events:auto;}
+dialog.weapp-page-container:not([open]){display:none;}
+dialog.weapp-page-container[open]{display:block;}
+
+.weapp-editor-content img { max-width:100%; vertical-align:middle; }
+.weapp-editor-content [data-custom-block] { display:inline-block; max-width:100%; vertical-align:middle; }
+
+.weapp-editor-image-tools { display:flex; gap:8px; align-items:center; padding:8px; background:var(--weapp-background-color,#f5f5f5); }
+.weapp-editor-image-tools input { max-width:160px; }
+
+/* Browser fallback shell; platform defaults own the disconnected host geometry. */
+now-weapp-camera:where([data-now-camera-ready="true"]){width:100%;height:240px;background:#111;}
+
+/* Text-field runtime supplements; geometry and platform appearance stay in
+ * platform-defaults.css. */
+input.weapp-input::placeholder,textarea.weapp-textarea::placeholder { color:#808080;opacity:1;line-height:inherit; }
+input.weapp-input:focus-visible,textarea.weapp-textarea:focus-visible { border-radius:0; }
+textarea.weapp-textarea[data-now-auto-height="true"] { min-height:1.2em;resize:none;overflow-y:hidden; }
+
+/* Formal media and editor internals, below application rules. */
+/* Lab candidates, before business fixture styles. */
+.weapp-icon-glyph svg { display:block;width:100%;height:100%;fill:currentColor; }
+/* iOS/WebKit native image defaults. */
+
+/* Fixed browser reference; specimen business styles are loaded after this. */
+/* Canvas internal plane. */
+.weapp-canvas-plane { position:absolute;left:0;top:0;width:100%;height:100%;display:block;pointer-events:none; }
+/* Video controls. */
+.weapp-video-container { position:absolute;left:0;top:0;width:100%;height:100%;background:#000; }
+.weapp-video-empty-mask { position:absolute;inset:0; }
+.weapp-video-top-bar { position:absolute;inset:0 0 auto;height:60px;display:flex;align-items:center;background-image:linear-gradient(0deg,transparent,rgba(0,0,0,.5)); }
+.weapp-video-background-button { position:absolute;right:16px;top:20px;width:16px;height:16px;opacity:.5;background:linear-gradient(#fff,#fff) 0 0/13px 1px no-repeat,linear-gradient(#fff,#fff) 0 0/1px 13px no-repeat,linear-gradient(#fff,#fff) 12px 0/1px 6px no-repeat,linear-gradient(#fff,#fff) 0 12px/6px 1px no-repeat; }
+.weapp-video-background-button::after { content:'';position:absolute;left:9px;top:9px;width:7px;height:7px;border:1px solid white;border-radius:1px; }
+.weapp-video-bar { position:absolute;left:0;right:0;bottom:0;height:48px;padding:0 16px;display:flex;align-items:center;overflow:hidden;background-image:linear-gradient(-180deg,transparent,rgba(0,0,0,.5)); }
+.weapp-video-controls { display:flex;align-items:center;flex-grow:1;gap:12px;height:auto;width:auto; }
+.weapp-video-progress-wrapper { display:flex;align-items:center;flex:auto; }
+.weapp-video-current-time,.weapp-video-duration { color:rgba(255,255,255,.5);font-size:14px;font-weight:500;height:24px;line-height:24px; }
+.weapp-video-current-time { margin-right:8px; }.weapp-video-duration { margin-left:8px; }
+.weapp-video-progress-container { flex:1;height:38px;display:flex;align-items:center;cursor:pointer; }
+.weapp-video-progress { position:relative;width:100%;height:4px;border-radius:20px;background:rgba(217,217,217,.1); }
+.weapp-video-ball { position:absolute;left:-4px;top:-2px;width:8px;height:8px;border-radius:50%;background:#fff; }
+.weapp-video-fullscreen { width:36px;height:36px;flex-shrink:0;margin:0 -6px;cursor:pointer;opacity:.5;background:url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%3E%3Cpath%20d%3D%22M3%208V3h5M3%203l6%206M16%203h5v5M21%203l-6%206M3%2016v5h5M3%2021l6-6M16%2021h5v-5M21%2021l-6-6%22%20fill%3D%22none%22%20stroke%3D%22white%22%20stroke-width%3D%221.5%22%2F%3E%3C%2Fsvg%3E") center/24px 24px no-repeat; }
+.weapp-video-poster { width:100%;height:100%; }
+.weapp-video-cover { position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;z-index:1; }
+.weapp-video-cover-button { width:88px;height:88px;background:rgba(255,255,255,.5);clip-path:polygon(32% 23%,76% 50%,32% 77%);cursor:pointer; }
+.weapp-video-cover-duration { position:absolute;bottom:15px;right:15px;color:rgba(255,255,255,.8);font-size:16px;height:20px;line-height:1;margin:0; }
+
+/* Fixed browser reference profile, loaded before business specimen styles. */
+.weapp-editor-content { box-sizing:border-box;min-height:200px;outline:none;position:relative;text-align:left;white-space:pre-wrap;overflow-wrap:break-word; }
+.weapp-editor-content p,.weapp-editor-content h1,.weapp-editor-content h2,.weapp-editor-content h3,.weapp-editor-content h4,.weapp-editor-content h5,.weapp-editor-content h6,.weapp-editor-content ul,.weapp-editor-content ol,.weapp-editor-content li { margin:0;padding:0;min-height:0; }
+.weapp-editor-content ul,.weapp-editor-content ol { list-style-position:inside; }
+.weapp-editor-content[data-empty="true"]::before { color:rgba(0,0,0,.6);content:attr(data-placeholder);font-style:italic;pointer-events:none;position:absolute; }
+.weapp-editor-content ul { list-style:none; }
+.weapp-editor-content ul>li::before { content:" ";display:inline-block;background-color:rgba(0,0,0,.9);border-radius:50%;width:6px;height:6px;margin-right:12px;text-align:center;transform:translateY(-2px);vertical-align:middle; }
+
+/* Formal scrolling, carousel and movable container defaults. */
+dialog.weapp-page-container:focus-visible {outline:none;}
+
+/* Selection wrappers keep inline flow; editable documents and portal controls own selection. */
+.weapp-editor-content,now-weapp-editor-portal,now-weapp-editor-portal now-weapp-view,now-weapp-editor-portal now-weapp-button,now-weapp-editor-portal input.weapp-input { user-select:text; }
+now-weapp-editor-portal input.weapp-input { white-space:nowrap; }
+/* A custom block and its explicit newline occupy separate document lines. */
+.weapp-editor-content p:has(>[data-custom-block])::after { content:'';display:block;height:1lh; }
+
+/* Browser and host supplements. */
+/* [HOST-SUPPLEMENT] Document geometry not supplied by tem.css. */
+html, body { margin:0}
+
+/* [HOST-SUPPLEMENT] Fixed canvas/video geometry required by the browser host. */
+div.weapp-canvas { position:relative;display:block;width:300px;height:150px;max-width:none;overflow:visible;background:transparent;-webkit-user-select:none;user-select:none; }
+div.weapp-video { display:inline-block;position:relative;width:300px;height:225px;line-height:0;overflow:hidden;z-index:0;background:#000;-webkit-user-select:none;user-select:none; }
+/* [NOW-ADDITION] Internal video rendering plane, not a tem.css selector. */
+.weapp-video-plane { display:block;width:100%;height:100%;object-fit:contain; }
+/* [HOST-SUPPLEMENT] Keyboard focus treatment for the browser video controls. */
+.weapp-video-progress-container:focus-visible { outline:2px solid #fff;outline-offset:-2px;border-radius:2px; }

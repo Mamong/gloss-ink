@@ -10,7 +10,7 @@ function createBrowserComponents(root,options={}){
  const {Error:ErrorType=Error,style=value=>String(value??''),emit:emitNative=()=>{},node:nodeFor=()=>undefined,interactive=()=>true}=options;
  const catalog=createBuiltinCatalog(),registry=createBuiltinRegistry({Error:ErrorType}),document=root.document;
  const functionalPage=createFunctionalPageNavigator(root,options);
- registry.register('functional-page-navigator',{nodeName:'div',...functionalPage});
+ registry.register('functional-page-navigator',{nodeName:catalog.nodeNames['functional-page-navigator'],...functionalPage});
  registry.register('button', createBrowserButton(root, {
    interactive: element => interactive(nodeFor(element)),
    activate: options.activateButton || (element => element.click()),
@@ -18,13 +18,18 @@ function createBrowserComponents(root,options={}){
  let applyAttributes;const mediaFrames=createMediaFrames(root,{...options,attributes:(...args)=>applyAttributes(...args)});
  function create(element,node){
     if(['canvas','video'].includes(node.tag)){mediaFrames.create(element,node);return;}
-    if(node.tag==='image')element.addEventListener('contextmenu',event=>{if(nodeFor(element)?.attrs['show-menu-by-longpress']!==true)event.preventDefault();});
-    if(node.tag==='image')element.addEventListener('load',()=>{if(!interactive(nodeFor(element)||node))element.weappDeferredLoad=element.getAttribute('src');},true);
+    if(node.tag==='image'){
+      const wrapper=document.createElement('div'),status=document.createElement('span');
+      wrapper.className='weapp-image-wrapper';status.className='weapp-image-status';status.setAttribute('aria-hidden','true');element.append(wrapper,status);
+      element.weappImageWrapper=wrapper;element.weappImageContent=wrapper;element.weappImageStatus=status;element.setAttribute('role','img');
+      element.addEventListener('contextmenu',event=>{if(nodeFor(element)?.attrs['show-menu-by-longpress']!==true)event.preventDefault();});
+      element.addEventListener('load',()=>{if(!interactive(nodeFor(element)||node))element.weappDeferredLoad=element.getAttribute('src');},true);
+    }
     if (node.tag === 'slider') {
       const range = document.createElement('input'), output = document.createElement('output'); range.type = 'range'; range.value = '0'; range.style.cssText = 'flex:1;min-width:0;';
       const make=name=>{const node=document.createElement('div');node.className='weapp-slider-'+name;return node;};
-      const wrapper=make('wrapper'),tap=make('tap'),track=make('track'),fill=make('fill'),thumb=make('thumb');
-      track.setAttribute('aria-hidden','true');track.append(fill,thumb);tap.append(track,range);wrapper.append(tap,output);element.append(wrapper);
+      const wrapper=make('wrapper'),tap=make('tap'),track=make('handle-wrapper'),fill=make('track'),thumb=make('thumb');
+      track.setAttribute('aria-hidden','true');track.append(fill,thumb);tap.append(track,range);output.className='weapp-slider-value';wrapper.append(tap,output);element.append(wrapper);
       element.weappRange=range;element.weappOutput=output;element.weappSlider={fill,thumb};
       const paint=()=>{const min=Number(range.min||0),max=Number(range.max||100),percent=Math.max(0,Math.min(100,(Number(range.value)-min)/(max-min)*100));range.style.background='linear-gradient(to right,var(--slider-active,#1aad19) '+percent+'%,var(--slider-background,#e9e9e9) '+percent+'%)';fill.style.width=percent+'%';thumb.style.left=percent+'%';output.textContent=range.value;};
       range.addEventListener('input',paint);range.addEventListener('change',paint);
@@ -62,13 +67,14 @@ const colors={success:'#07c160',success_no_circle:'#09bb07',info:'#10aeff',warn:
       if (next.type !== 'digit') element.removeAttribute('inputmode');
     }
     if (node.tag === 'image') {
+      const image=element.weappImageWrapper||element;
       if (old?.mode && old.mode !== next.mode) element.style.cssText=style(next.style,node.origin);
-      element.style.webkitTouchCallout=next['show-menu-by-longpress']===true?'default':'none';
+      const callout=next['show-menu-by-longpress']===true?'default':'none';image.style.webkitTouchCallout=callout;element.style.webkitTouchCallout=callout;
       const mode = next.mode || 'scaleToFill';
-      element.style.objectFit = {scaleToFill:'fill',aspectFit:'contain',aspectFill:'cover',widthFix:'fill',heightFix:'fill'}[mode]||'none';
-      element.style.objectPosition=['scaleToFill','widthFix','heightFix'].includes(mode)?'0% 0%':['aspectFit','aspectFill'].includes(mode)?'50% 50%':mode;
+      image.style.backgroundSize = {scaleToFill:'100% 100%',aspectFit:'contain',aspectFill:'cover',widthFix:'100% auto',heightFix:'auto 100%'}[mode]||String(mode);
+      image.style.backgroundPosition = ['scaleToFill','widthFix','heightFix'].includes(mode)?'0% 0%':['aspectFit','aspectFill'].includes(mode)?'50% 50%':String(mode);
+      image.style.backgroundRepeat='no-repeat';
       if (mode === 'widthFix') element.style.height = 'auto'; else if (mode === 'heightFix') element.style.width = 'auto';
-      else if (!['scaleToFill', 'aspectFit', 'aspectFill'].includes(mode)) element.style.objectPosition = mode;
     }
     if (node.tag === 'slider') {
       const min=Number(next.min??0),max=Number(next.max??100),step=Number(next.step??1);if(![min,max,step].every(Number.isFinite)||min>=max||step<=0||step>max-min)throw new ErrorType('slider范围/step无效',{code:'INVALID_ARGUMENT'});
