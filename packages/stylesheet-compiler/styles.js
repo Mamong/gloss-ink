@@ -203,7 +203,7 @@ function compileParts(entries, read, asset, diagnostic, scope, customTags = [], 
 }
 function compile(...args){return compileParts(...args).join('\n');}
 function externalRules(css,owner,settings){return externalRuleParts([css],owner,settings)[0];}
-function externalRuleParts(parts,owner,{sharePageSelectors=false}={}) {
+function externalRuleParts(parts,owner,{sharePageSelectors=false,zeroSpecificityParts=[]}={}) {
   const roots=parts.map(css=>postcss.parse(css)), results=[], frames=new Map(), exports=new Map(), references=new Map();
   function wrap(node,source) {
     for(let parent=source.parent;parent?.type==='atrule';parent=parent.parent)node=parent.clone({nodes:[node]});
@@ -250,11 +250,12 @@ function externalRuleParts(parts,owner,{sharePageSelectors=false}={}) {
         if(names.size){const text=wrap(node.clone(),node);for(const name of names)result.push([name,text]);}
       }
     });
-    results.push(owner?result.map(([name,css])=>[name,owned(css,owner)]):result);
+    const zeroSpecificity=zeroSpecificityParts.includes(results.length);
+    results.push(owner?result.map(([name,css])=>[name,owned(css,owner,{zeroSpecificity})]):result);
   }
   return results;
 }
-function scopeOwnerSelector(selector, owner) {
+function scopeOwnerSelector(selector, markerSelector, marker) {
   // Ownership is a property of the element matched by a rule. Scoping every
   // compound (`.a:scope .b:scope`) made generated WXSS needlessly long and
   // increased the number of selector operations in the browser. The rightmost
@@ -267,17 +268,19 @@ function scopeOwnerSelector(selector, owner) {
   }
   const compound = selector.nodes.slice(start);
   if (!compound.length || compound.some(node => node.type === 'pseudo' && /^::?host(?:-context)?$|^::slotted$/.test(node.value))) return;
-  const markerSelector = ownerSelector(owner), marker = selectors().astSync(markerSelector).first.first;
-  if (compound.some(node => node.type === 'class' && node.value === markerSelector.slice(1))) return;
+  if (compound.some(node => node.type === 'class' && node.value === markerSelector.slice(1) ||
+    node.type === 'pseudo' && node.value === ':where' && node.toString().trim() === `:where(${markerSelector})`)) return;
   const pseudo = compound.find(node => node.type === 'pseudo' && node.value.startsWith('::'));
-  if (pseudo) selector.insertBefore(pseudo, marker);
-  else selector.insertAfter(compound.at(-1), marker);
+  if (pseudo) selector.insertBefore(pseudo, marker.clone());
+  else selector.insertAfter(compound.at(-1), marker.clone());
 }
-function owned(css, owner) {
+function owned(css, owner, {zeroSpecificity=false}={}) {
   const root = postcss.parse(css);
+  const markerSelector = ownerSelector(owner);
+  const marker = selectors().astSync(zeroSpecificity ? `:where(${markerSelector})` : markerSelector).first.first;
   root.walkRules(rule => {
     if (rule.parent.type === 'atrule' && /keyframes$/i.test(rule.parent.name)) return;
-    rule.selector = selectors(tree => tree.each(selector => scopeOwnerSelector(selector, owner))).processSync(rule.selector);
+    rule.selector = selectors(tree => tree.each(selector => scopeOwnerSelector(selector, markerSelector, marker))).processSync(rule.selector);
   });
   return root.toString();
 }
