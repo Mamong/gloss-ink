@@ -6,6 +6,61 @@ function createBrowserAttributes(options){
  const builtinClasses=Object.freeze({input:'weapp-input',textarea:'weapp-textarea',checkbox:'weapp-checkbox-input',radio:'weapp-radio-input',switch:'weapp-switch-input',image:'weapp-image',label:'weapp-label',form:'weapp-form','page-container':'weapp-page-container'});
  const classesFor=(tag,attrs)=>[builtinClasses[tag],'weapp-'+tag,tag==='switch'&&attrs?.type==='checkbox'?'weapp-checkbox-input':null].filter(Boolean);
  const environment={canvasTransfer};
+  // CSS backgrounds cannot opt into CORS. Keep the normal background path for
+  // CORP-only sources, but display the decoded anonymous Image on a successful
+  // retry instead of issuing a second no-cors background request for that URL.
+  function fitCorsImage(image,mode='scaleToFill') {
+    image.style.objectFit = {scaleToFill:'fill',aspectFit:'contain',aspectFill:'cover',widthFix:'contain',heightFix:'contain'}[mode] || 'none';
+    image.style.objectPosition = ['scaleToFill','widthFix','heightFix'].includes(mode) ? '0% 0%' : ['aspectFit','aspectFill'].includes(mode) ? '50% 50%' : mode;
+  }
+  function loadImage(element,content,url,attrs) {
+    const generation=element.weappImageGeneration;
+    function finish(image) {
+      if(!live()||element.weappImageGeneration!==generation||element.weappImagePreload!==image)return false;
+      image.onload=image.onerror=null;
+      element.weappImagePreload=null;
+      // A parked view can render the same source again after reattachment.
+      if(!element.isConnected){element.weappImageUrl=null;return false;}
+      return true;
+    }
+    const reveal=()=>{
+      element.removeEventListener('load',reveal);
+      if(element.weappImageReveal===reveal)element.weappImageReveal=null;
+      if(element.weappImageGeneration!==generation)return;
+      element.weappImageLoaded=true;content.style.opacity='1';element.style.opacity='1';
+    };
+    if(attrs['fade-in']!==false){element.weappImageReveal=reveal;element.addEventListener('load',reveal);}
+    if(typeof root.Image!=='function')return;
+    function attempt(anonymous) {
+      const image=new root.Image();
+      element.weappImagePreload=image;
+      if(anonymous)image.crossOrigin='anonymous';
+      image.onload=()=>{
+        if(!finish(image))return;
+        if(anonymous){
+          image.alt='';image.setAttribute('aria-hidden','true');
+          Object.assign(image.style,{display:'block',width:'100%',height:'100%',pointerEvents:'none'});
+          fitCorsImage(image,element.weappImageMode);
+          content.style.backgroundImage='';content.append(image);element.weappImageCors=image;
+        }
+        // The host is a custom element, not an HTMLImageElement. The event
+        // bridge also reads these dimensions when replaying a hidden-page load.
+        element.complete=true;
+        element.naturalWidth=Number(image.naturalWidth)||0;
+        element.naturalHeight=Number(image.naturalHeight)||0;
+        reveal();
+        element.dispatchEvent(new root.CustomEvent('load',{detail:{width:element.naturalWidth,height:element.naturalHeight}}));
+      };
+      image.onerror=()=>{
+        if(!finish(image))return;
+        if(!anonymous&&/^https:\/\//i.test(url)){attempt(true);return;}
+        element.weappImageErrorGeneration=generation;
+        element.dispatchEvent(new root.CustomEvent('error',{detail:{errMsg:'image:fail load failed'}}));
+      };
+      image.src=url;
+    }
+    attempt(false);
+  }
   function attributes(element, old, node) {
     const next = node.attrs;accessibility?.validate(next);const imageElement=element.weappImageContent||element;
     if(element.virtualRange){element.attrs=next;element.dataset=node.dataset;element.setAttribute?.('data-now-component',node.tag);element.className=[next.class&&classNames(next.class),...classesFor(node.tag,next),...ownerClasses(owner)].filter(Boolean).join(' ');return;}
@@ -45,38 +100,31 @@ function createBrowserAttributes(options){
     }
       if (name === 'src') {
         const source=String(value??'');element.decoding='async';
-        if(next['lazy-load']&&/^(?:https:|nowfile:|nowsaved:)/.test(source)&&!remoteImages.get(source)?.data&&deferImage(element,source,()=>{if(live())schedule();}))continue;
+        const deferred=next['lazy-load']&&/^(?:https:|nowfile:|nowsaved:)/.test(source)&&!remoteImages.get(source)?.data&&deferImage(element,source,()=>{if(live())schedule();});
+        if(deferred&&element.weappImageRequest===source)continue;
         if(next.forceHttps&&/^http:\/\//i.test(source))throw new ErrorType('image.forceHttps拒绝http图片',{code:'INVALID_ARGUMENT'});
-        const url=asset(value,node.origin),changed=element.weappImageRequest!==source;
-        if(changed){
-          element.weappImageRequest=source;element.weappImageGeneration=(element.weappImageGeneration||0)+1;element.weappImageErrorGeneration=null;element.weappImageLoaded=false;
-          if(element.weappImageReveal){element.removeEventListener('load',element.weappImageReveal);element.weappImageReveal=null;}
-          imageElement.style.opacity=next['fade-in']===false?'1':'0';element.style.opacity=imageElement.style.opacity;
+        const url=deferred?null:asset(value,node.origin);
+        // CSSOM normalizes quotes and escapes. Track the resolved URL itself,
+        // including transitions from a pending local resource to a blob URL.
+        if(element.weappImageRequest===source&&element.weappImageUrl===url){
+          if(element.weappImageLoaded){imageElement.style.opacity='1';element.style.opacity='1';}
+          continue;
         }
+        element.weappImageRequest=source;element.weappImageUrl=url;
+        element.weappImageGeneration=(element.weappImageGeneration||0)+1;
+        element.weappImageErrorGeneration=null;element.weappImageLoaded=false;
+        if(element.weappImageReveal){element.removeEventListener('load',element.weappImageReveal);element.weappImageReveal=null;}
+        if(element.weappImageCors){element.weappImageCors.remove();element.weappImageCors=null;}
+        element.weappImagePreload=null;element.weappDeferredLoad=null;
+        element.complete=false;element.naturalWidth=element.naturalHeight=0;
+        imageElement.style.opacity=next['fade-in']===false?'1':'0';element.style.opacity=imageElement.style.opacity;
         const generation=element.weappImageGeneration;
         if(url){
-          const background='url('+JSON.stringify(String(url))+')';
-          if(imageElement.style.backgroundImage!==background){
-            let reveal;
-            if(next['fade-in']!==false){
-              reveal=()=>{element.removeEventListener('load',reveal);if(element.weappImageReveal===reveal)element.weappImageReveal=null;if(element.weappImageGeneration!==generation)return;element.weappImageLoaded=true;imageElement.style.opacity='1';element.style.opacity='1';};
-              element.weappImageReveal=reveal;element.addEventListener('load',reveal);
-              if(typeof root.Image==='function'){
-                const preload=new root.Image();
-                preload.onload=()=>{
-                  reveal();
-                  if(live()&&element.isConnected&&element.weappImageGeneration===generation)element.dispatchEvent(new root.CustomEvent('load',{detail:{width:Number(preload.naturalWidth)||0,height:Number(preload.naturalHeight)||0}}));
-                };
-                preload.onerror=()=>{
-                  if(live()&&element.isConnected&&element.weappImageGeneration===generation)element.dispatchEvent(new root.CustomEvent('error',{detail:{errMsg:'image:fail load failed'}}));
-                };
-                preload.src=url;element.weappImagePreload=preload;
-              }
-            }
-            imageElement.style.backgroundImage=background;element.setAttribute('src',url);
-          }else if(next['fade-in']!==false&&element.weappImageLoaded){imageElement.style.opacity='1';element.style.opacity='1';}
+          imageElement.style.backgroundImage='url('+JSON.stringify(String(url))+')';element.setAttribute('src',url);
+          loadImage(element,imageElement,url,next);
         }else{
           imageElement.style.backgroundImage='';element.removeAttribute('src');
+          if(deferred)continue;
           const failure=remoteImages.get(source)?.error?{message:remoteImages.get(source).error}:root.__nowImageResources?.error(source);
           if(failure&&element.weappImageErrorGeneration!==generation){
             element.weappImageErrorGeneration=generation;
@@ -110,6 +158,10 @@ function createBrowserAttributes(options){
       if (name === 'lazy-load') { element.setAttribute('loading', value ? 'lazy' : 'eager'); continue; }
       if (value === undefined || value === null || value === false) element.removeAttribute(name);
       else element.setAttribute(name, typeof value === 'object' ? JSON.stringify(value) : string(value));
+    }
+    if(node.tag==='image'){
+      element.weappImageMode=next.mode;
+      if(element.weappImageCors)fitCorsImage(element.weappImageCors,next.mode);
     }
     registry.patchAttributes(element,node,old);
 
