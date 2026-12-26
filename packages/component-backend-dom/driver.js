@@ -3,6 +3,8 @@ const createRpxUnits = require('./rpx');
 function createDomBackend(environment) {
   'use strict';
   const rpxUnits = createRpxUnits();
+  const ownerClass = token => { token=String(token); return /^data-v-[a-f0-9]{8,12}$/.test(token) ? token : 'data-v-' + (/^p[a-f0-9]{12}$/.test(token) ? token.slice(1) : token); };
+  const ownerClasses = value => String(value ?? '').trim().split(/\s+/).filter(Boolean).map(ownerClass);
   const {root,Error:ErrorType=Error,trackCommit,config,customEvents,viewProtocol,instances,visual,metrics}=environment;
   let formScope=0,nextView=0;
   const accessibility=config.accessibility?.(root,{Error:ErrorType});
@@ -45,10 +47,47 @@ function createDomBackend(environment) {
     }
     return template;
   }
+  function createAppAncestorContext(page, {owner, classes}) {
+    const ownerMarker=ownerClass(owner), ids=new Map(classes.map((name,id)=>[name,id]));
+    const hosts=new Set(), pending=new Set();
+    const composedParent=node=>node.parentElement||node.getRootNode?.().host;
+    let dirty=false;
+    function sync(){
+      // A newly rendered branch may be staged until its parent commits. Only
+      // recheck new hosts then; ordinary child renders never rescan the page.
+      const candidates=dirty?hosts:pending;
+      dirty=false;
+      for(const host of candidates){
+        const matches=new Set();
+        let node=composedParent(host);
+        for(;node&&node!==page;node=composedParent(node)){
+          if(node.classList?.contains(ownerMarker))for(const name of node.classList){
+            if(ids.has(name))matches.add(ids.get(name));
+          }
+        }
+        if(node===page)pending.delete(host);else pending.add(host);
+        const value=node===page?[...matches].sort((a,b)=>a-b).join(' '):'';
+        const name='data-now-wxss-ancestors';
+        if(value){if(host.getAttribute(name)!==value)host.setAttribute(name,value);}
+        else if(host.hasAttribute(name))host.removeAttribute(name);
+      }
+    }
+    return {
+      register(host){hosts.add(host);pending.add(host);return ()=>{hosts.delete(host);pending.delete(host);};},
+      moved(){if(hosts.size)dirty=true;},
+      classChanged(element,before){
+        if(dirty||!hosts.size||before===element.className||!element.classList?.contains(ownerMarker))return;
+        const old=new Set(String(before||'').split(/\s+/));
+        dirty=[...old].some(name=>ids.has(name)&&!element.classList.contains(name))||
+          [...element.classList].some(name=>ids.has(name)&&!old.has(name));
+      },
+      sync
+    };
+  }
   function createView(instanceId, route, placement) {
   const document = root.document, mount = placement?.mount || document.createElement('section');
   if (!placement) {
-    mount.className = 'weapp-page'; mount.setAttribute('data-weapp-route', route);
+    mount.className = ownerClasses([config.styleTokens[route],config.appStyleOwners?.[route]].filter(Boolean).join(' ')).join(' '); mount.setAttribute('is', route);
     document.getElementById('weapp-root').append(mount); visual.attachPage(instanceId,mount);
   }
   const releasePageStyle=!placement&&config.pageResources?config.pageResources.acquire(config.pageEntries[route]):null;
@@ -84,25 +123,64 @@ function createDomBackend(environment) {
   }
 
   const virtual=!!placement?.virtual,pageRoute=placement?.pageRoute||route,styleRoot=placement?.styleRoot||document.head||document.body,ownedStyles=[];
-  if(componentTools&&!placement)mount.setAttribute('data-weapp-owner',config.styleTokens[route]+' '+instanceId);
-  let sharedPageStyle;
+  const scopeId = config.componentOptions?.[route]?.scopeId || config.styleTokens[route];
+  const appTypesInShadow = placement?.appTypesInShadow === true;
+  const ancestorContext=placement?placement.ancestorContext:
+    config.appAncestorContexts?.[route]&&createAppAncestorContext(mount,config.appAncestorContexts[route]);
+  const releaseAncestorHost=placement&&!virtual&&ancestorContext?ancestorContext.register(styleRoot.host):null;
+  function componentStyleText(id,isVirtual) {
+    if (!isVirtual) return config.componentStyles[id];
+    const own = config.componentScopedStyles[id];
+    const appTypes = config.appVirtualTypeStyles?.[pageRoute];
+    if (!appTypes || appTypesInShadow || eventTools.styleDomain(config,id)!=='@app' ||
+      (config.componentOptions?.[id]?.styleIsolation || 'isolated')!=='isolated') return own;
+    return own ? appTypes+'\n'+own : appTypes;
+  }
+
+  const receivesSharedStyles = !!placement && (config.componentOptions?.[route]?.styleIsolation || 'isolated') !== 'isolated';
+  // A virtual component in the page's document can use the already mounted
+  // page stylesheet. Recompiling its rules under the component scope for each
+  // instance duplicates CSS and loses selectors other than simple classes.
+  const samePageDomain = eventTools.styleDomain(config,route)===eventTools.styleDomain(config,pageRoute);
+  const sharesPageOwner = virtual && receivesSharedStyles && samePageDomain && styleRoot === (document.head || document.body);
+  const nodeOwners=[scopeId,...(sharesPageOwner?[config.styleTokens[pageRoute]]:[]),...(!placement||sharesPageOwner?[config.appStyleOwners?.[pageRoute]]:[])].filter(Boolean).join(' ');
+  let sharedPageStyle,sharedPageText;
   function refreshSharedStyles(){
     if(!componentTools||disposed)return;
-    if(!placement){const shared=Object.values(config.sharedStyleRules||{}).flat().join('\n');sharedPageStyle?.remove();sharedPageStyle=shared?componentTools.style(styleRoot,shared,config.styleTokens[route]):null;}
-    else if(placement.sharedStyle){const isolation=config.componentOptions?.[route]?.styleIsolation||'isolated';if(isolation!=='isolated')placement.sharedStyle.textContent=componentTools.css(Object.values(componentTools.merge(config.externalStyleRules[pageRoute],config.sharedStyleRules)).flat().join('\n'),instanceId,virtual);}
+    if(!placement){const shared=componentTools.sharedRules(config,undefined,route).join('\n');if(shared===sharedPageText)return;sharedPageText=shared;sharedPageStyle?.remove();sharedPageStyle=shared?componentTools.style(styleRoot,shared,config.styleTokens[route]):null;}
+    else if(placement.sharedStyle && receivesSharedStyles && !sharesPageOwner){
+      // A page-owned virtual component already sees the page's shared exports.
+      // Only a separate shadow root needs imports; omit its own export.
+      const rules=[...(samePageDomain?componentTools.ruleTexts(config.externalStyleRules[pageRoute]||[]):[]),...componentTools.sharedRules(config,route)];
+      const unique=componentTools.uniqueRules(rules);
+      if(virtual)placement.sharedStyle.setRules(unique);
+      else placement.sharedStyle.textContent=componentTools.css(unique.join('\n'),instanceId,virtual,scopeId);
+    }
   }
 
   const queryTools=config.selectorQuery();
   const components = new Map(), pendingRoots = new Set(), viewElements = new Map();
-  let renderRoots = new Set(), renderedData = {}, childCommits = [], incompleteTree = [];
+  let renderRoots = new Set(), renderedData = {}, childCommits = [], incompleteTree = [], readyIds = [];
   let activeRenderRevision;
   let desiredVisibility=!!placement?.visible;
-  let externalClasses = {}, inheritedRules = {},projectedNodes=[],slotNodes=new Map();
+  let externalClasses = {}, inheritedRules = [],projectedNodes=[],slotNodes=new Map();
   const request=(method,value)=>instances.request({version:1,ownerId:instanceId,method,...(value===undefined?{}:{value})});
-  let treeRevision=0,pendingRelationMoves=[],confirmedTree=null;
+  let treeRevision=0, acknowledgedTreeRevision=0, pendingRelationMoves=[],confirmedTree=null;
   const elements = new WeakMap();
+  // Native controls need physical visibility, not the logical event path's
+  // receiver bit. A component can be created while its already-visible page
+  // is being shown, so the ancestor receiver may commit one render later even
+  // though the DOM is connected and not hidden. Keep lifecycle gating here via
+  // the backend's intended visibility plus the actual DOM ancestor state.
+  function physicallyLive(element){
+    if(!element?.isConnected)return false;
+    for(let current=element;current;current=current.parentElement||current.getRootNode?.().host||current.host){
+      if(current.hidden===true||current.inert===true||current.style?.display==='none'||current.style?.visibility==='hidden')return false;
+    }
+    return true;
+  }
   const webViewControls=config.webViewRuntime?.(root,{Error:ErrorType,request});
-  const cameraControls=config.cameraRuntime?.(root,{Error:ErrorType,live:element=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible()&&interactions.live(elements.get(element)),host:(method,value)=>request('camera.host',{method,value}),emit:emitNative});
+  const cameraControls=config.cameraRuntime?.(root,{Error:ErrorType,live:element=>!disposed&&desiredVisibility&&!mount.hidden&&!mount.inert&&physicallyLive(element),host:(method,value)=>request('camera.host',{method,value}),emit:emitNative});
   const findControl=(tag,id)=>[...viewElements.values()].find(element=>{const node=elements.get(element);return node?.tag===tag&&String(node.attrs?.id||'')===String(id)&&element.isConnected;});
   const videoControls=config.videoRuntime?.(root,{Error:ErrorType,find:id=>findControl('video',id),live:element=>interactions.live(elements.get(element))});
   const mapControls=config.mapRuntime?.(root,{Error:ErrorType,find:id=>findControl('map',id),node:element=>elements.get(element),live:element=>interactions.live(elements.get(element)),emit:emitNative});
@@ -117,15 +195,15 @@ function createDomBackend(environment) {
   const remoteImages=new Map();
   const virtualLists=config.virtualList?.(root,{invalidate:()=>{if(!disposed)schedule();}});
   const backToTop=config.backToTop?.(root);
-  const nativeControls=config.nativeComponents?.(root,{backToTop,Error:ErrorType,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,asset,find:id=>[...viewElements.values()].find(element=>!element.virtualRange&&(element.id===id||element.getAttribute?.('id')===id)),imageStatus:url=>{const entry=remoteImages.get(url);if(!entry)return{pending:true};if(entry.error)return{error:entry.error};if(entry.data)return{ready:true};return{pending:true};}});
-  const interactiveControls=config.interactiveComponents?.(root,{Error:ErrorType,style,classes:classNames,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative});
-  const layerControls=config.layerComponents?.(root,{scope:instanceId,Error:ErrorType,page:placement?.pageMount||mount,styleRoot,style,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,theme:()=>renderedData.theme});
+  const nativeControls=config.nativeComponents?.(root,{backToTop,Error:ErrorType,live:()=>!disposed&&desiredVisibility&&!mount.hidden&&!mount.inert,emit:emitNative,asset,find:id=>[...viewElements.values()].find(element=>!element.virtualRange&&(element.id===id||element.getAttribute?.('id')===id)),imageStatus:url=>{const entry=remoteImages.get(url);if(!entry)return{pending:true};if(entry.error)return{error:entry.error};if(entry.data)return{ready:true};return{pending:true};}});
+  const interactiveControls=config.interactiveComponents?.(root,{Error:ErrorType,style,classes:classNames,live:()=>!disposed&&desiredVisibility&&!mount.hidden&&!mount.inert,emit:emitNative});
+  const layerControls=config.layerComponents?.(root,{scope:instanceId,Error:ErrorType,page:placement?.pageMount||mount,styleRoot,style,live:()=>!disposed&&desiredVisibility&&!mount.hidden&&!mount.inert,emit:emitNative,theme:()=>renderedData.theme});
   const editorControls=config.editorRuntime?.(root,{Error:ErrorType,scope:instanceId,live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible(),emit:emitNative,asset,createContext:execute=>queryTools.editorContext(execute,error=>{if(root.reportError)root.reportError(error);else root.setTimeout(()=>{throw error;},0);})});
   const keyboardAccessories=config.keyboardAccessory?.(root,{Error:ErrorType,mount,live:node=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible()&&interactions.live(node),layout:()=>textInputs.keyboard()});
   const textInputs=config.textInput(root,{Error:ErrorType,scope:instanceId,styleRoot,style,classes:classNames,accessoryHeight:element=>keyboardAccessories?.height(element)||0,live:node=>interactions.live(node),emit:emitNative,invalidate:node=>port.receiver.invalidateInput(node.viewNodeId),height:node=>{const match=/(?:^|;)\s*height\s*:\s*([^;]+)/i.exec(style(node.attrs.style,node.origin));return match?match[1]:'';}});
   const pageMeta=placement?undefined:config.pageMeta?.(root,{mount,Error:ErrorType,style,emit:emitNative,send:value=>request('page.meta',value),live:()=>!disposed&&!mount.hidden&&!mount.inert&&port.receiver.isVisible()});
   const projection=config.projectionPlanner();
-  const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,activateButton:eventTools.activateButton,canvasTransfer:environment.canvasTransfer,accessibility,owner:componentTools?(placement?'':config.styleTokens[route]+' ')+instanceId:undefined});
+  const builtins=config.builtinComponents(root,{functionalPage:value=>request('functional.open',value),Error:ErrorType,textInputs,style,classNames,string,asset,remoteImages,deferImage,schedule,live:()=>!disposed,node:element=>elements.get(element),interactive:node=>interactions.live(node),emit:emitNative,activateButton:eventTools.activateButton,canvasTransfer:environment.canvasTransfer,accessibility,owner:nodeOwners});
   const attributes=builtins.attributes;
   const template = templateFor(route);
   function normalizedPath(path) {
@@ -195,6 +273,8 @@ function createDomBackend(environment) {
         activeRenderRevision = settings.revision;
         try {
           if(settings.reset){
+            acknowledgedTreeRevision=0;
+            confirmedTree=null;
             yield* dropRenderTrees(true);
             pendingRelationMoves=[];
           }
@@ -243,7 +323,10 @@ function createDomBackend(environment) {
   }
   function* patch(element, old, next) {
     if (next.tag === '#text') { if (old?.text !== next.text) element.nodeValue = next.text; return; }
-    next.eventView=eventView;elements.set(element, next); attributes(element, old?.attrs, next);a11y?.patch(element,next); bind(element, next);interactions.patch(element,next);textInputs.patch(element,next,old);
+    const oldClass=ancestorContext&&element.className;
+    next.eventView=eventView;elements.set(element, next); attributes(element, old?.attrs, next);
+    ancestorContext?.classChanged(element,oldClass);
+    a11y?.patch(element,next); bind(element, next);interactions.patch(element,next);textInputs.patch(element,next,old);
     if(next.tag==='web-view'){const pending=webViewControls.patch(element,next);if(pending?.then)yield pending;return;}
     if(next.tag==='camera'){cameraControls.patch(element,next);return;}
     if(next.tag==='video'){return;}
@@ -259,11 +342,11 @@ function createDomBackend(environment) {
         const isVirtual=!!descriptor.options?.virtualHost;if(isVirtual!==!!element.virtualRange)throw new Error('组件结构选项与静态声明不一致');
         const shadow=isVirtual?styleRoot:element.attachShadow({mode:'open'}),container=isVirtual?element:document.createElement('div');
         let css,externalStyle,sharedStyle;
-        if(componentTools){sharedStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);css=componentTools.style(shadow,isVirtual?config.componentScopedStyles[id]:config.componentStyles[id],descriptor.id,isVirtual);externalStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);}
+        if(componentTools){const receives=(config.componentOptions?.[id]?.styleIsolation||'isolated')!=='isolated',usesPage=isVirtual&&componentTools.styleDomain(config,id)===componentTools.styleDomain(config,pageRoute)&&shadow===(document.head||document.body);if(receives&&!usesPage)sharedStyle=isVirtual?componentTools.sharedStyle(shadow,descriptor.id,config.componentOptions?.[id]?.scopeId || id):componentTools.style(shadow,'',descriptor.id);css=componentTools.style(shadow,componentStyleText(id,isVirtual),descriptor.id,isVirtual,config.componentOptions?.[id]?.scopeId || id);externalStyle=componentTools.style(shadow,'',descriptor.id,isVirtual);}
         else{css=document.createElement('style');externalStyle=document.createElement('style');css.nonce=document.querySelector?.('style[nonce]')?.nonce||document.querySelector?.('script[nonce]')?.nonce||'';externalStyle.nonce=css.nonce;css.textContent=config.componentStyles[id];shadow.append(css,externalStyle);}
         if(!isVirtual){container.className='weapp-component-root';shadow.append(container);}
         const parking=isVirtual?componentTools.range():element;if(isVirtual)parking.projection=true;
-        record={id,instanceId:descriptor.id,identity:next.identity,externalClasses:descriptor.externalClasses,element,virtual:isVirtual,parking,styles:[sharedStyle,css,externalStyle].filter(Boolean),view:createView(descriptor.id,id,{mount:container,pageMount:placement?.pageMount||mount,generics:descriptor.generics,virtual:isVirtual,styleRoot:shadow,externalStyle,sharedStyle,pageRoute,parking,eventParent:()=>elements.get(element),parentId:port.logic.id,visible:desiredVisibility,lazyState})};
+        record={id,instanceId:descriptor.id,identity:next.identity,externalClasses:descriptor.externalClasses,element,virtual:isVirtual,parking,styles:[sharedStyle,css,externalStyle].filter(Boolean),view:createView(descriptor.id,id,{mount:container,pageMount:placement?.pageMount||mount,generics:descriptor.generics,virtual:isVirtual,styleRoot:shadow,appTypesInShadow:isVirtual?appTypesInShadow:eventTools.styleDomain(config,id)==='@app',ancestorContext:eventTools.styleDomain(config,id)==='@app'?ancestorContext:undefined,externalStyle,sharedStyle,pageRoute,parking,eventParent:()=>elements.get(element),parentId:port.logic.id,visible:desiredVisibility,lazyState})};
         components.set(element,record);visual.changed(instanceId);
       } else {
         if(!environment.remote&&metrics?.localRenderExperiment===true){
@@ -282,20 +365,30 @@ function createDomBackend(environment) {
         }
         yield request('component.properties',{id:record.instanceId,attrs:Object.fromEntries(Object.entries(next.attrs).filter(([,value])=>value!==undefined)),dataset:next.dataset,forced:next.forced,key:next.identity});
       }
-      const classes = {}, rules = {}, available = {...(config.externalStyleRules[route] || {}), ...inheritedRules};
+      const classes = {};
       for (const name of record.externalClasses) {
         const raw = next.attrs[name] === undefined ? '' : next.attrs[name];
         if (typeof raw !== 'string' || raw.length > 512) throw new Error('外部样式类需要有效字符串');
         classes[name] = classNames(raw).split(/\s+/).filter(Boolean);
         if (classes[name].length > 16 || classes[name].some(token => !/^[A-Za-z_-][A-Za-z0-9_-]*$/.test(token))) throw new Error('外部样式类名无效');
-        for (const token of classes[name]) if (available[token]) rules[token] = available[token];
       }
+      const rules=eventTools.selectExternalRules(config.externalStyleRules[route]||[],inheritedRules,Object.values(classes).flat());
       record.view.setExternal(classes, rules);
       record.identity = next.identity;
       yield* patchChildren(record.parking,old?.children||[],next.children,next);record.view.project(next.children);
       // Projection and external styles can change the child tree independently of its data.
       const reuse = !old?.children?.length && !next.children.length && !record.externalClasses.length;
       const receipt=record.view.render(reuse);if(metrics)metrics.componentRenders=(metrics.componentRenders||0)+1;if(receipt&&!receipt.settled)childCommits.push(receipt.done);
+      // A component may be created during its already-visible page's first
+      // render, before the page-level visibility pass has seen it. Propagate
+      // the current visibility after its initial render so controls guarded by
+      // the view receiver (camera, picker, etc.) can become live immediately.
+      if(desiredVisibility){
+        const visibilityReceipt=record.view.visibility(true);
+        const ready=visibilityReceipt?.done||receipt?.done;
+        if(ready)childCommits.push(Promise.resolve(ready).then(()=>record.view.refreshCamera?.()));
+        else record.view.refreshCamera?.();
+      }
       return;
     }
     if(next.tag==='slot'){
@@ -303,7 +396,7 @@ function createDomBackend(environment) {
       for(const node of released)releaseProjection(node,old);
       next._assigned=assigned;projection.link(next,assigned);for(const node of assigned)eventTools.markProjection(node,instanceId,true);
       if(virtual){
-        if(assigned.length){for(const node of old?.children||[]){yield* drop(node);node.element.remove();}next.children=[];for(const node of assigned)componentTools.move(node.element,element,null);return;}
+        if(assigned.length){for(const node of old?.children||[]){yield* drop(node);node.element.remove();}next.children=[];for(const node of assigned)componentTools.move(node.element,element,null);ancestorContext?.moved();return;}
       }
     }
     editorControls?.prepare(element);
@@ -314,10 +407,11 @@ function createDomBackend(environment) {
   function* dropRenderTrees(remove) {
     const dropped=new Set();
     // A failed patch may already have created nodes absent from the last complete tree.
-    for(const node of [...incompleteTree,...previous]){
-      yield* drop(node,dropped);
-      if(remove)node.element?.remove();
-    }
+    const roots = [...incompleteTree, ...previous];
+    for (const node of roots) yield* drop(node, dropped);
+    // Cleanup can wait on logic or native acknowledgments. Remove the old
+    // page roots together so a partial reset cannot leave just the footer.
+    if (remove) for (const node of roots) node.element?.remove();
     incompleteTree=[];
     previous=[];
   }
@@ -362,24 +456,231 @@ function createDomBackend(environment) {
     if (node.viewNodeId) viewElements.set(node.viewNodeId, node.element);
     yield* patch(node.element, previous || null, node);
   }
+  function canPrepareBranch(node) {
+    // These boundaries have host effects or special insertion/projection paths.
+    switch (node.tag) {
+      case 'web-view': case 'slot': case 'keyboard-accessory': case 'editor-portal': return false;
+    }
+    return (node.children || []).every(canPrepareBranch);
+  }
+  function conditionalHandoffs(plan) {
+    const outgoing = new Map();
+    for (const node of plan.removeFirst) {
+      for (const {path, branch} of node.conditionGroups || []) {
+        if (!outgoing.has(path)) outgoing.set(path, {branch, old: [], next: []});
+        outgoing.get(path).old.push(node);
+      }
+    }
+    if (!outgoing.size) return [];
+    const handoffs = new Set();
+    for (const {node, previous} of plan.entries) {
+      if (previous) continue;
+      for (const {path, branch} of node.conditionGroups || []) {
+        const group = outgoing.get(path);
+        if (!group || group.branch === branch) continue;
+        group.next.push(node);
+        handoffs.add(group);
+        break; // Hand off the outermost changed branch as a unit.
+      }
+    }
+    return [...handoffs];
+  }
+  function plainConditionalHandoff(plan, old) {
+    // Independent wx:if siblings can still be a loading/results swap. Only
+    // stage an exact sibling gap when the outgoing branch has no user hooks.
+    if (plan.removeFirst.length !== 1) return;
+    const [outgoing] = plan.removeFirst;
+    const at = old.indexOf(outgoing), entries = plan.entries;
+    const plain = node => !Object.hasOwn(usingMap, node.tag) && (node.children || []).every(plain);
+    const count = entries.length - old.length + 1;
+    if (!outgoing.conditionGroups?.length || outgoing.key !== undefined || count < 1 || !plain(outgoing) || !canPrepareBranch(outgoing)) return;
+    if (!entries.every(({node, previous}, i) => i < at ? previous === old[i] : i >= at + count ? previous === old[i - count + 1] :
+      !previous && node.key === undefined && node.conditionGroups?.length && canPrepareBranch(node))) return;
+    return {old: [outgoing], next: entries.slice(at, at + count).map(({node}) => node)};
+  }
+  function placeKeyedRows(parent, range, cursor, moved) {
+    // The normal cursor still repairs DOM moved independently of WXML. Use
+    // the keyed plan only when this range actually exists in its old order.
+    const children = Array.from(parent.childNodes);
+    const first = node => node.element.virtualRange ? node.element.start : node.element;
+    const last = node => node.element.virtualRange ? node.element.end : node.element;
+    if (cursor !== first(range.old[0])) return cursor;
+    const start = children.indexOf(cursor);
+    if (start === -1) return cursor;
+    let i = start;
+    for (const node of range.old) {
+      if (children[i] !== first(node)) return cursor;
+      if (node.element.virtualRange) {
+        i = children.indexOf(last(node), i + 1);
+        if (i === -1) return cursor;
+      }
+      i++;
+    }
+    const end = children[i] || null;
+    for (const {roots, anchor} of range.operations) {
+      const reference = anchor ? first(anchor) : end;
+      for (const {node, previous} of roots) {
+        if (componentTools) componentTools.move(previous.element, parent, reference);
+        else parent.insertBefore(previous.element, reference);
+        moved.add(node);
+      }
+    }
+    return parent.childNodes[start] || null;
+  }
+  const firstPhysical = node => node.element.virtualRange ? node.element.start : node.element;
+  function insertRoot(parent, node, anchor) {
+    if (componentTools) componentTools.move(node.element, parent, anchor);
+    else parent.insertBefore(node.element, anchor);
+  }
+  function* prepareHandoff(group, logicalParent, prepared) {
+    const firstCommit = childCommits.length;
+    for (const node of group.next) {
+      if (prepared.has(node)) continue;
+      yield* patchChild(node, null, logicalParent);
+      prepared.add(node);
+    }
+    if (childCommits.length > firstCommit) yield Promise.all(childCommits.slice(firstCommit));
+  }
+  function* attachRecord(record, deferReady) {
+    const connected = record.element.isConnected;
+    if (connected && record.confirmedConnected === true) return;
+    const reply = yield request('component.attach', {id: record.instanceId, connected, ...(deferReady && connected ? {deferReady: true} : {})});
+    record.confirmedConnected = connected && reply?.attached === true;
+    if (record.confirmedConnected && reply.pendingReady) readyIds.push(record.instanceId);
+  }
+  function* attachSegment(roots) {
+    for (const node of roots) {
+      const record = components.get(node.element);
+      if (record) yield* attachRecord(record, true);
+      yield* attachSegment(node.children || []);
+    }
+  }
+  function segmentPosition(group, order, indexes, completed) {
+    const base = indexes.get(group.before || group.after || group.old[0]);
+    if (base === undefined || group.old.some(node => !indexes.has(node) || completed.has(node))) return;
+    const start = base + (group.after ? 1 : 0), excluding = new Set(group.old);
+    let anchor = null, before = null;
+    // Anchors are old WXML siblings. Previously inserted segments stay before
+    // their surviving anchor, so only removed old siblings need skipping.
+    for (let i = start; i < order.length; i++) {
+      const node = order[i];
+      if (completed.has(node)) continue;
+      anchor ??= firstPhysical(node);
+      if (!excluding.has(node) && node.viewNodeId) {before = node.viewNodeId; break;}
+    }
+    return {anchor, before};
+  }
+  function* commitHandoff(parent, group, logicalParent, order, indexes, prepared, completed) {
+    const position = segmentPosition(group, order, indexes, completed);
+    if (!position || position.anchor && (position.anchor.parentNode || position.anchor.parentElement) !== parent) return false;
+    yield* prepareHandoff(group, logicalParent, prepared);
+    // Keep the outgoing subtree visible while the incoming view is staged;
+    // publish both physical changes in a single task.
+    for (const node of group.next) insertRoot(parent, node, position.anchor);
+    for (const node of group.old) node.element.remove();
+    yield* commitTreeSegment(logicalParent?.viewNodeId ?? null, position.before, group.old, group.next);
+    for (const node of group.old) {
+      yield* drop(node);
+      completed.add(node);
+    }
+    yield* attachSegment(group.next);
+    return true;
+  }
   function* patchChildren(parent, old, next,logicalParent=null) {
     const plan=reconciler.plan(old,next),removed=new Set(plan.removeFirst);
-    const prepared = new Set();
-    if (environment.remote && plan.removeFirst.length && !parent.projection) {
-      // Keep the old branch visible while its detached replacement waits for Worker components.
+    const prepared = new Set(), swapped = new Set(), completed = new Set();
+    if (plan.removeFirst.length && !parent.projection) {
+      let handoffs = [...conditionalHandoffs(plan), ...plan.keyed.handoffs]
+        .filter(group => group.old.every(canPrepareBranch) && group.next.every(canPrepareBranch));
+      if (!handoffs.length && environment.remote && !plan.keyed.mixed.length) {
+        const fallback = plainConditionalHandoff(plan, old);
+        if (fallback) handoffs.push(fallback);
+      }
+      // Only publish intermediate indices for known, connected WXML siblings.
+      // Projection and controller-owned insertion targets keep the full commit.
+      if (acknowledgedTreeRevision && parent.isConnected && !parent.virtualRange && !pendingRelationMoves.length && !plan.keyed.moves.length &&
+          (parent === mount || parent === logicalParent?.element && !Object.hasOwn(usingMap, logicalParent.tag))) {
+        const indexes = new Map(old.map((node, i) => [node, i])), children = new Set(parent.childNodes), remainder = [];
+        for (const group of handoffs) {
+          const list = group.old[0]?.keyedRow?.list;
+          const eligible = list && group.old.every(node => node.keyedRow?.list === list && children.has(firstPhysical(node))) &&
+            group.next.every(node => node.keyedRow?.list === list);
+          if (!eligible || !(yield* commitHandoff(parent, group, logicalParent, old, indexes, prepared, completed))) remainder.push(group);
+        }
+        // Only use the segmented schedule for one unambiguous mixed loop in
+        // this sibling list. Reorders with competing moves retain the normal
+        // path until their topology and lifecycle can be committed together.
+        if (!handoffs.length && plan.keyed.mixed.length === 1) {
+          const [segments] = plan.keyed.mixed;
+          const outgoing = segments.flatMap(group => group.old);
+          const present = node => children.has(firstPhysical(node));
+          if (outgoing.length === removed.size && outgoing.every(node => removed.has(node) && canPrepareBranch(node) && present(node)) &&
+              segments.every(group => group.next.every(canPrepareBranch) && present(group.before || group.after))) {
+            yield* prepareHandoff({next: segments.flatMap(group => group.next)}, logicalParent, prepared);
+            for (const group of segments) {
+              if (!(yield* commitHandoff(parent, group, logicalParent, old, indexes, prepared, completed)))
+                throw new ErrorType('组件列表增量范围已失效', {code:'INSTANCE_TREE'});
+            }
+          }
+        }
+        handoffs = remainder;
+      }
       const firstCommit = childCommits.length;
-      for (const {node, previous: candidate} of plan.entries) {
-        if (candidate) continue;
+      for (const group of handoffs) for (const node of group.next) {
         yield* patchChild(node, null, logicalParent);
         prepared.add(node);
       }
       if (childCommits.length > firstCommit) yield Promise.all(childCommits.slice(firstCommit));
+      // Publish all roots of each prepared branch and remove its predecessor
+      // in the same DOM task, without waiting for asynchronous old cleanup.
+      if (handoffs.length) {
+        const first = node => componentTools ? componentTools.physical(node.element)[0] : node.element;
+        const live = new Set(parent.childNodes);
+        for (const group of handoffs) {
+          let anchor = group.old.map(first).find(node => live.has(node));
+          if (!anchor) continue;
+          if (group.before) {
+            anchor = first(group.before);
+            if (!live.has(anchor)) continue;
+          } else if (group.after) {
+            const end = group.after.element;
+            if (!live.has(first(group.after))) continue;
+            anchor = componentTools ? componentTools.after(parent, end) :
+              parent.childNodes[Array.prototype.indexOf.call(parent.childNodes, end) + 1] || null;
+          }
+          for (const node of group.next) {
+            if (componentTools) componentTools.move(node.element, parent, anchor);
+            else parent.insertBefore(node.element, anchor);
+          }
+          for (const node of group.old) {
+            live.delete(first(node));
+            node.element.remove();
+            swapped.add(node);
+          }
+        }
+      }
     }
-    // Remove obsolete siblings before moving surviving nodes, preserving native click activation.
-    for(const node of plan.removeFirst){yield* drop(node);node.element.remove();}
+    for(const node of plan.removeFirst){
+      if (completed.has(node)) continue;
+      // Projected slots retain their separate ownership handoff.
+      const detachFirst=environment.remote && !parent.projection;
+      if(detachFirst && !swapped.has(node)) node.element?.remove();
+      yield* drop(node);
+      if(!detachFirst && !swapped.has(node)) node.element?.remove();
+    }
     let cursor=componentTools?parent.childNodes[0]||null:null;
     const projectedOrder=parent.projection?old.filter(node=>!removed.has(node)).map(node=>node.element):null;
+    const movedByPlan = new Set();
+    const keyedMoves = parent.projection || logicalParent?.tag === 'editor' ? [] : plan.keyed.moves;
+    let moveIndex = 0;
     for (let index = 0; index < next.length; index++) {
+      const range = keyedMoves[moveIndex];
+      if (range?.start === index) {
+        moveIndex++;
+        if (range.old.every(canPrepareBranch)) {
+          cursor = placeKeyedRows(parent, range, componentTools ? cursor : parent.childNodes[index], movedByPlan);
+        }
+      }
       const {node,previous:candidate}=plan.entries[index],match=!!candidate;
       if (!prepared.has(node)) yield* patchChild(node, candidate, logicalParent);
       let moved=false;
@@ -392,13 +693,14 @@ function createDomBackend(environment) {
       }
       else if(componentTools){if(cursor!==componentTools.physical(node.element)[0]){componentTools.move(node.element,parent,cursor);moved=true;}cursor=componentTools.after(parent,node.element);}
       else{const reference=parent.childNodes[index]||null;if(reference!==node.element){parent.insertBefore(node.element,reference);moved=true;}}
-      if(match&&moved){if(node.viewNodeId)pendingRelationMoves.push(node.viewNodeId);yield* notifyMoved(node);}
+      if(match&&(moved||movedByPlan.has(node))){ancestorContext?.moved();if(node.viewNodeId)pendingRelationMoves.push(node.viewNodeId);yield* notifyMoved(node);}
     }
     for (const node of plan.removeLast) { yield* drop(node); node.element.remove(); }
   }
   function* renderDOM() {
     if (disposed) return;
     childCommits=[];
+    readyIds=[];
     // Reset this render’s WXS budget; evaluation is synchronous before any DOM yield.
     template.wxs?.reset();
     const evaluated=evaluator.evaluate(renderedData,renderRoots),next=config.componentPlaceholders?placeholderNodes(evaluated.nodes):evaluated.nodes,templateCalls=evaluated.templateCalls;if(metrics){metrics.viewRenders=(metrics.viewRenders||0)+1;metrics.viewNodes=(metrics.viewNodes||0)+next.length;metrics.templateCalls=(metrics.templateCalls||0)+templateCalls;}
@@ -406,17 +708,27 @@ function createDomBackend(environment) {
     pageMeta?.validate(next);
     incompleteTree=next;
     yield* patchChildren(mount,previous,next);
+    if(ancestorContext&&mount.isConnected)ancestorContext.sync();
     previous=next;
     incompleteTree=[];
     const metaCommit=pageMeta?.update(next);if(metaCommit?.then)yield metaCommit;textInputs.flush(previous);keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();refreshControls();a11y?.flush();cameraControls?.flush();
     yield* commitTree();
-    for(const record of components.values()){
-      const connected=record.element.isConnected;
-      // Only a successful logical attach can establish the connected cache.
-      // Unattached ancestors and disconnected DOM must still be retried.
-      if(connected&&record.confirmedConnected===true)continue;
-      const reply=yield request('component.attach',{id:record.instanceId,connected});
-      record.confirmedConnected=connected&&reply?.attached===true;
+    // Keep attach receipts individually acknowledged (including Worker view
+    // progress). Defer only ready hooks when this owner attaches siblings.
+    const toAttach = [];
+    let connectedCount = 0;
+    for (const record of components.values()) {
+      const connected = record.element.isConnected;
+      if (connected && record.confirmedConnected) continue;
+      toAttach.push(record);
+      if (connected) connectedCount++;
+    }
+    const deferReady = connectedCount > 1 || readyIds.length > 0;
+    for (const record of toAttach) yield* attachRecord(record, deferReady);
+    // Bounded packets avoid replacing per-component receipts with one long
+    // blocking cross-thread request. Every attached hook has already run.
+    for (let offset = 0; offset < readyIds.length; offset += 64) {
+      yield request('component.ready', {ids: readyIds.slice(offset, offset + 64)});
     }
     forms.sync(previous);
     if(childCommits.length)return Promise.all(childCommits).then(()=>virtualLists?.flush());
@@ -453,18 +765,39 @@ function createDomBackend(environment) {
     if(callback)callbacks.push(callback);if(scheduled)return;scheduled=true;
     Promise.resolve().then(()=>{scheduled=false;if(disposed)return;const ready=callbacks;callbacks=[];let receipt;try{receipt=render();}catch(error){request('callback.cancel',{ids:ready});throw error;}const finish=()=>{if(!disposed)ready.forEach(callback=>request('callback',{id:callback}));};if(receipt&&!receipt.settled)receipt.done.then(finish,error=>{if(!disposed){request('callback.cancel',{ids:ready});throw error;}});else finish();});
   }
-  function* commitTree(){
+  function collectTree(roots, parentId) {
     const nodes=[];
     function walk(values,parentNodeId){for(const node of values){if(node.viewNodeId){const component=components.get(node.element);nodes.push({nodeId:node.viewNodeId,parentNodeId,tag:node.tag,elementId:string(node.attrs.id),classes:node.element.className.split(/\s+/).filter(Boolean),...(component?{componentId:component.instanceId}:{})});walk(node.children||[],node.viewNodeId);}else walk(node.children||[],parentNodeId);}}
-    walk(previous,null);
+    walk(roots,parentId);
+    return nodes;
+  }
+  function* commitTreeSegment(parentNodeId, before, outgoing, incoming) {
+    const baseRevision = acknowledgedTreeRevision;
+    const nodes = collectTree(incoming, parentNodeId), remove = outgoing.flatMap(node => node.viewNodeId ? [node.viewNodeId] : []);
+    if (!nodes.length && !remove.length) return;
+    const revision = ++treeRevision;
+    const delta = {revision, baseRevision, parentNodeId, before, remove, nodes};
+    acknowledgedTreeRevision=0;
+    confirmedTree=null;
+    if (metrics) {
+      metrics.treeSegments=(metrics.treeSegments||0)+1;
+      metrics.treeSegmentNodes=(metrics.treeSegmentNodes||0)+nodes.length;
+    }
+    const reply = yield request('tree.commit', delta);
+    if (reply?.revision !== revision) throw new ErrorType('组件节点增量未被确认', {code:'INSTANCE_TREE'});
+    acknowledgedTreeRevision=revision;
+  }
+  function* commitTree(){
+    const nodes=collectTree(previous,null);
     const snapshot=JSON.stringify(nodes),moved=pendingRelationMoves.filter(id=>nodes.some(node=>node.nodeId===id));pendingRelationMoves=[];
     // Reuse only an acknowledged topology. Movement still carries relation hooks,
     // even when the final logical node list is unchanged.
     if(snapshot===confirmedTree&&!moved.length)return;
     if(metrics){metrics.treeCommits=(metrics.treeCommits||0)+1;metrics.treeNodes=(metrics.treeNodes||0)+nodes.length;metrics.treeBytes=(metrics.treeBytes||0)+snapshot.length;}
     confirmedTree=null;
+    acknowledgedTreeRevision=0;
     const revision=++treeRevision,reply=yield request('tree.commit',{revision,nodes,moved});
-    if(reply?.revision===revision)confirmedTree=snapshot;
+    if(reply?.revision===revision){confirmedTree=snapshot;acknowledgedTreeRevision=revision;}
   }
   function pageLifetime(name,value){if(environment.remote)return {};return request('lifecycle',{name,...(value===undefined?{}:{value})});}
   function markChanges(patch) { dirty=true;Object.keys(patch).forEach(path => pendingRoots.add(path.split(/[.\[]/)[0])); }
@@ -474,30 +807,37 @@ function createDomBackend(environment) {
     // A newer slot patch may already own this element; an old slot must not clear it.
     if(!projection.release(node,slot,current))return;
     eventTools.markProjection(current,instanceId,false);
-    if(virtual)componentTools.move(current.element,placement.parking,null);
+    if(virtual){componentTools.move(current.element,placement.parking,null);ancestorContext?.moved();}
   }
   function project(nodes){const keep=new Set(nodes.map(node=>node.element));for(const record of slotNodes.values())for(const node of record.assigned)if(!keep.has(node.element))releaseProjection(node,record.node);projection.prepare(nodes);projectedNodes=nodes;slotNodes.clear();}
-  function setExternal(classes, rules) { externalClasses = classes; inheritedRules = rules; const css = [...new Set(Object.values(rules).flat())].join('\n'); if (placement?.externalStyle && placement.externalStyle.textContent !== css) placement.externalStyle.textContent = componentTools?componentTools.css(css,instanceId,virtual):css; }
+  function setExternal(classes, rules) { externalClasses = classes; inheritedRules = rules; const css = eventTools.uniqueRules(eventTools.ruleTexts(rules)).join('\n'),resolved=componentTools?componentTools.css(css,instanceId,virtual,scopeId):css; if (placement?.externalStyle && placement.externalStyle.textContent !== resolved) placement.externalStyle.textContent = resolved; }
   function refreshControls(){interactions.flush();pickerControls?.flush();for(const record of components.values())record.view.refreshControls();}
   function visibility(value){
     desiredVisibility=value;
-    webViewControls?.visibility(value);videoControls?.visibility(value);cameraControls?.visibility(value);a11y?.visibility(value);if(!placement)backToTop?.visibility(value);environment.canvasTransfer?.visibility(instanceId,value);pageMeta?.visibility(value);keyboardAccessories?.visibility(value);editorControls?.visibility(value);textInputs.visibility(value);if(!value)interactions.cancelOwner(instanceId);pickerControls?.visibility(value);nativeControls?.visibility(value);interactiveControls?.visibility(value);layerControls?.visibility(value);
+    // Publish protocol visibility before flushing controls. In the Worker
+    // backend the receiver lives in this same context, and controls such as
+    // camera use receiver.isVisible() as their live guard. Flushing first
+    // leaves a newly shown page idle until another lifecycle event happens.
     const receipt=port.logic.visibility(value);
-    keyboardAccessories?.flush();editorControls?.flush();
+    webViewControls?.visibility(value);videoControls?.visibility(value);cameraControls?.visibility(value);a11y?.visibility(value);if(!placement)backToTop?.visibility(value);environment.canvasTransfer?.visibility(instanceId,value);pageMeta?.visibility(value);keyboardAccessories?.visibility(value);editorControls?.visibility(value);textInputs.visibility(value);if(!value)interactions.cancelOwner(instanceId);pickerControls?.visibility(value);nativeControls?.visibility(value);interactiveControls?.visibility(value);layerControls?.visibility(value);
+    keyboardAccessories?.flush();editorControls?.flush();if(value){nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();}
     // The full render carries this intent even when a broken receiver rejects the visibility delta.
     if(receipt.error&&receipt.error.code!=='VIEW_REVISION')throw receipt.error;
-    for(const record of components.values())record.view.visibility(value);
+    for(const record of components.values()){
+      const childReceipt=record.view.visibility(value);
+      if(value&&childReceipt?.done)Promise.resolve(childReceipt.done).then(()=>record.view.refreshCamera?.()).catch(()=>{});
+    }
   }
   function refreshCamera(){cameraControls?.flush();for(const record of components.values())record.view.refreshCamera?.();}
   const interactive=()=>{if(!disposed){refreshCamera();pageMeta?.flush();textInputs.flush();keyboardAccessories?.flush();editorControls?.flush();nativeControls?.flush();interactiveControls?.flush();layerControls?.flush();for(const element of viewElements.values())if(element.weappDeferredLoad&&element.weappDeferredLoad===element.getAttribute?.('src')&&element.complete&&element.naturalWidth){element.weappDeferredLoad=null;emitNative(element,'load',{width:element.naturalWidth,height:element.naturalHeight});}}};const interactiveTarget=mount.virtualRange?placement?.parking||document:mount;interactiveTarget.addEventListener?.('now-page-interactive',interactive);
   const resized=()=>{if(!disposed){pageMeta?.resize();schedule();}};root.addEventListener?.('resize',resized);
   const releaseImages=root.__nowImageResources?.subscribe(()=>{if(!disposed)schedule();});
-  function destroy(){if(disposed)return;lazyState.views.delete(schedule);pendingLazy.clear();if(!placement)lazyState.closed=true;webViewControls?.dispose();videoControls?.dispose();mapControls?.dispose();cameraControls?.dispose();a11y?.dispose();pageMeta?.dispose();virtualLists?.dispose();for(const entry of remoteImages.values())entry.task?.abort?.();remoteImages.clear();root.removeEventListener?.('resize',resized);interactiveTarget.removeEventListener?.('now-page-interactive',interactive);keyboardAccessories?.dispose();editorControls?.dispose();textInputs.dispose();interactions.disposeOwner(instanceId);project([]);pickerControls?.dispose();nativeControls?.dispose();interactiveControls?.dispose();layerControls?.dispose();disposed=true;releasePageStyle?.();sharedPageStyle?.remove();for(const style of ownedStyles)style.remove();releaseImages?.();callbacks=[];port.logic.destroy();return drive((function*(){yield* dropRenderTrees(false);components.clear();viewElements.clear();})());}
+  function destroy(){if(disposed)return;lazyState.views.delete(schedule);pendingLazy.clear();if(!placement)lazyState.closed=true;webViewControls?.dispose();videoControls?.dispose();mapControls?.dispose();cameraControls?.dispose();a11y?.dispose();pageMeta?.dispose();virtualLists?.dispose();for(const entry of remoteImages.values())entry.task?.abort?.();remoteImages.clear();root.removeEventListener?.('resize',resized);interactiveTarget.removeEventListener?.('now-page-interactive',interactive);keyboardAccessories?.dispose();editorControls?.dispose();textInputs.dispose();interactions.disposeOwner(instanceId);project([]);pickerControls?.dispose();nativeControls?.dispose();interactiveControls?.dispose();layerControls?.dispose();disposed=true;releaseAncestorHost?.();releasePageStyle?.();sharedPageStyle?.remove();for(const style of ownedStyles)style.remove();releaseImages?.();callbacks=[];port.logic.destroy();return drive((function*(){yield* dropRenderTrees(false);components.clear();viewElements.clear();})());}
   async function query(operations){
     const receipt=render();if(receipt&&!receipt.settled)await receipt.done;if(disposed)throw new ErrorType('视图已销毁',{code:'PAGE_UNLOADED'});
     const tools=queryTools,selector=config.componentSelector(message=>new ErrorType(message,{code:'INVALID_ARGUMENT'}));
     const nodes=new Map();function walk(values,parent){for(const node of values){if(!node.element||node.tag==='#text')continue;nodes.set(node.viewNodeId,{nodeId:node.viewNodeId,parentNodeId:parent,tag:node.tag,elementId:String(node.attrs?.id||''),classes:(node.element.className||'').split(/\s+/).filter(Boolean),element:node.element});walk(node.children||[],node.viewNodeId);}}walk(previous,null);
-    let viewport=mount;for(let parent=mount;parent;parent=parent.parentElement||parent.getRootNode?.().host||parent.host){if((parent.className||'').split(/\s+/).includes('weapp-page')){viewport=parent;break;}}
+    let viewport=mount;for(let parent=mount;parent;parent=parent.parentElement||parent.getRootNode?.().host||parent.host){if(parent.hasAttribute?.('is')){viewport=parent;break;}}
     return tools.measure(root,mount,operations,value=>{const parts=selector.parse(value);return [...nodes.values()].filter(node=>!node.element.virtualRange&&selector.matchesNode(node,parts,nodes)).map(node=>node.element);},element=>{const attrs=elements.get(element)?.attrs||{},dataset={};for(const[key,value]of Object.entries(attrs))if(key.startsWith('data-')&&value!==undefined)dataset[key.slice(5).replace(/-([a-z])/g,(_match,char)=>char.toUpperCase())]=JSON.stringify(value);return{dataset};},viewport,{imageSource:canvasImageSource,contextMarker:environment.remote,...(environment.remote?{editorMarker:element=>({__nowEditorContext:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId}})}:{}),...(environment.remote?{nodeMarker:element=>({__nowCanvasNode:{ownerId:instanceId,nodeId:elements.get(element).viewNodeId,width:Number((element.weappCanvas||element).width)||300,height:Number((element.weappCanvas||element).height)||150}})}:{})});
   }
   refreshSharedStyles();

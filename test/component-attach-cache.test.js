@@ -68,7 +68,7 @@ for (const remote of [false, true]) {
   });
   test(mode + ' reports disconnection and reconnection even after a cached attachment', async t => {
     const f = fixture(t, {remote}); await finish(f.view.show());
-    const page = f.root.document.querySelector('.weapp-page'); page.remove();
+    const page = f.root.document.querySelector('[is="page"]'); page.remove();
     await f.update({echo: 'detached'});
     f.root.document.getElementById('weapp-root').append(page);
     await f.update({echo: 'reconnected'}); await f.update({echo: 'steady'});

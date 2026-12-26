@@ -42,6 +42,43 @@ test('DOM compatibility exports resolve the single generic protocol implementati
   assert.equal(require('../packages/component-backend-dom/protocol'), generic.createViewProtocol);
 });
 
+test('virtual hosts share immutable inline styles by target and keep projection and mutable sheets separate', t => {
+  const {JSDOM} = require('jsdom');
+  const {createComponentViews} = require('../packages/component-backend-dom');
+  const root = new JSDOM('<script nonce="test-nonce"></script>').window;
+  t.after(() => root.close());
+  const {head,body} = root.document;
+  const views = createComponentViews(root, {});
+  const css = '.state-action.data-v-__NOW_OWNER__ {margin-top:8px}';
+  const acquire = (target, id) => views.style(target, css, id, true, '12345678');
+  const first = acquire(head, 'one'), second = acquire(head, 'two'), other = acquire(body, 'three');
+  assert.equal(head.querySelectorAll('style').length, 1);
+  assert.equal(body.querySelectorAll('style').length, 1);
+  assert.equal(head.querySelector('style').nonce, 'test-nonce');
+  assert.equal(head.querySelector('style').textContent, '.state-action.data-v-12345678 {margin-top:8px}');
+  first.remove();first.remove();
+  assert.equal(head.querySelectorAll('style').length, 1);
+  second.remove();
+  assert.equal(head.querySelectorAll('style').length, 0);
+  assert.equal(body.querySelectorAll('style').length, 1);
+  const remounted = acquire(head, 'four');
+  assert.equal(head.querySelectorAll('style').length, 1);
+  remounted.remove();other.remove();
+
+  const projected = '.compact ::slotted(.state-action) {margin-top:0}';
+  const projectedFirst = views.style(head, projected, 'one', true);
+  const projectedSecond = views.style(head, projected, 'two', true);
+  const shared = views.style(head, '', 'one', true);
+  const external = views.style(head, '', 'two', true);
+  shared.textContent = '.example {color:red}';
+  assert.equal(external.textContent, '');
+  assert.equal(head.querySelectorAll('style').length, 4);
+  assert.match(projectedFirst.textContent, /data-weapp-projection~="one"/);
+  assert.match(projectedSecond.textContent, /data-weapp-projection~="two"/);
+  for (const style of [projectedFirst,projectedSecond,shared,external]) style.remove();
+  assert.equal(head.querySelectorAll('style').length, 0);
+});
+
 test('generic backend declarations compile with ES2020 alone and accept object or numeric timers', t => {
   const directory = temporary(t);
   fs.cpSync(path.join(root, 'packages/component-backend'), path.join(directory, 'backend'), {recursive: true});
