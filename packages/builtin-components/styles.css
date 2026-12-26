@@ -34,7 +34,7 @@ input.weapp-switch-input:focus-visible,input.weapp-checkbox-input:focus-visible,
 }
 
 
-input.weapp-input,textarea.weapp-textarea {min-width:0;max-width:100%;line-height:1.5;caret-color:currentColor;}
+input:where(.weapp-input),textarea:where(.weapp-textarea) {min-width:0;max-width:100%;line-height:1.5;caret-color:currentColor;}
 
 div.weapp-canvas{touch-action:none;}
 
@@ -53,9 +53,9 @@ now-weapp-camera:where([data-now-camera-ready="true"]){width:100%;height:240px;b
 
 /* Text-field runtime supplements; geometry and platform appearance stay in
  * platform-defaults.css. */
-input.weapp-input::placeholder,textarea.weapp-textarea::placeholder { color:#808080;opacity:1;line-height:inherit; }
-input.weapp-input:focus-visible,textarea.weapp-textarea:focus-visible { border-radius:0; }
-textarea.weapp-textarea[data-now-auto-height="true"] { min-height:1.2em;resize:none;overflow-y:hidden; }
+input:where(.weapp-input)::placeholder,textarea:where(.weapp-textarea)::placeholder { color:#808080;opacity:1;line-height:inherit; }
+input:where(.weapp-input):focus-visible,textarea:where(.weapp-textarea):focus-visible { border-radius:0; }
+textarea:where(.weapp-textarea)[data-now-auto-height="true"] { min-height:1.2em;resize:none;overflow-y:hidden; }
 
 /* Formal media and editor internals, below application rules. */
 /* Lab candidates, before business fixture styles. */
@@ -298,9 +298,9 @@ input.weapp-switch-input[switch-type="checkbox"]:disabled::after { border-color:
 now-weapp-checkbox-group,now-weapp-radio-group { display:block; }
 now-weapp-checkbox-group[hidden],now-weapp-radio-group[hidden] { display:none; }
 /* [TEM] now-weapp-input/now-weapp-textarea defaults mapped to the native hosts. */
-input.weapp-input,textarea.weapp-textarea { box-sizing:content-box;color:inherit;border:0;outline:none;padding:0;margin:0;background:transparent;-webkit-tap-highlight-color:transparent;cursor:auto; }
-input.weapp-input { display:block;height:1.4rem;min-height:1.4rem;font-family:UICTFontTextStyleBody;line-height:1.4rem;white-space:nowrap;overflow:hidden;text-overflow:clip; }
-textarea.weapp-textarea { display:block;width:300px;height:150px;min-height:0;line-height:1.2;resize:none;overflow:hidden;position:relative; }
+input:where(.weapp-input),textarea:where(.weapp-textarea) { box-sizing:content-box;color:inherit;border:0;outline:none;padding:0;margin:0;background:transparent;-webkit-tap-highlight-color:transparent;cursor:auto; }
+input:where(.weapp-input) { display:block;height:1.4rem;min-height:1.4rem;font-family:UICTFontTextStyleBody;line-height:1.4rem;white-space:nowrap;overflow:hidden;text-overflow:clip; }
+textarea:where(.weapp-textarea) { display:block;width:300px;height:150px;min-height:0;line-height:1.2;resize:none;overflow:hidden;position:relative; }
 /* [TEM] now-weapp-progress defaults, mapped to the Now host tag and the DOM
  * structure emitted by progress.js. */
 now-weapp-progress { display:flex;align-items:center; }
