@@ -20,9 +20,9 @@ export interface StylesheetCompiler {
     diagnostic: Diagnostic, scope?: string, customTags?: string[], settings?: StylesheetSettings): string;
   compileParts(entries: string[], read: ReadSource, asset: (url: string, from: string, offset: number) => string,
     diagnostic: Diagnostic, scope?: string, customTags?: string[], settings?: StylesheetSettings): string[];
-  externalRuleParts(parts: string[], owner?: string, settings?: {sharePageSelectors?: boolean}): Array<Array<[className: string | null, css: string]>>;
-  externalRules(css: string, owner?: string, settings?: {sharePageSelectors?: boolean}): Array<[className: string | null, css: string]>;
-  owned(css: string, owner: string): string;
+  externalRuleParts(parts: string[], owner?: string, settings?: {sharePageSelectors?: boolean; zeroSpecificityParts?: readonly number[]}): Array<Array<[className: string | null, css: string]>>;
+  externalRules(css: string, owner?: string, settings?: {sharePageSelectors?: boolean; zeroSpecificityParts?: readonly number[]}): Array<[className: string | null, css: string]>;
+  owned(css: string, owner: string, settings?: {zeroSpecificity?: boolean}): string;
 }
 export function createStylesheetCompiler(options?: {
   tags?: Iterable<string>;
