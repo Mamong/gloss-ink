@@ -182,9 +182,9 @@ input.weapp-switch-input[switch-type="checkbox"]:disabled::after { border-color:
 now-weapp-checkbox-group,now-weapp-radio-group { display:block; }
 now-weapp-checkbox-group[hidden],now-weapp-radio-group[hidden] { display:none; }
 /* [TEM] now-weapp-input/now-weapp-textarea defaults mapped to the native hosts. */
-input.weapp-input,textarea.weapp-textarea { box-sizing:content-box;color:inherit;border:0;outline:none;padding:0;margin:0;background:transparent;-webkit-tap-highlight-color:transparent;cursor:auto; }
-input.weapp-input { display:block;height:1.4rem;min-height:1.4rem;font-family:UICTFontTextStyleBody;line-height:1.4rem;white-space:nowrap;overflow:hidden;text-overflow:clip; }
-textarea.weapp-textarea { display:block;width:300px;height:150px;min-height:0;line-height:1.2;resize:none;overflow:hidden;position:relative; }
+input:where(.weapp-input),textarea:where(.weapp-textarea) { box-sizing:content-box;color:inherit;border:0;outline:none;padding:0;margin:0;background:transparent;-webkit-tap-highlight-color:transparent;cursor:auto; }
+input:where(.weapp-input) { display:block;height:1.4rem;min-height:1.4rem;font-family:UICTFontTextStyleBody;line-height:1.4rem;white-space:nowrap;overflow:hidden;text-overflow:clip; }
+textarea:where(.weapp-textarea) { display:block;width:300px;height:150px;min-height:0;line-height:1.2;resize:none;overflow:hidden;position:relative; }
 /* [TEM] now-weapp-progress defaults, mapped to the Now host tag and the DOM
  * structure emitted by progress.js. */
 now-weapp-progress { display:flex;align-items:center; }
