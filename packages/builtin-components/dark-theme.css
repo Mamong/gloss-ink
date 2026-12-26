@@ -35,20 +35,20 @@
         border-color: hsla(0, 0%, 100%, .2);
         color: hsla(0, 0%, 100%, .2)
     }
-:where([data-weui-theme="dark"]) now-weapp-button.button-hover {
+:where([data-weui-theme="dark"]) .button-hover {
         background-color: hsla(0, 0%, 100%, .1);
         color: #d6d6d6
     }
-:where([data-weui-theme="dark"]) now-weapp-button.button-hover[plain] {
+:where([data-weui-theme="dark"]) .button-hover[plain] {
         background-color: transparent;
         border-color: hsla(0, 0%, 100%, .05);
         color: hsla(0, 0%, 100%, .05)
     }
-:where([data-weui-theme="dark"]) now-weapp-button.button-hover[type="default"] {
+:where([data-weui-theme="dark"]) .button-hover[type="default"] {
         background-color: hsla(0, 0%, 100%, .1);
         color: #d6d6d6
     }
-:where([data-weui-theme="dark"]) now-weapp-button.button-hover[type="default"][plain] {
+:where([data-weui-theme="dark"]) .button-hover[type="default"][plain] {
         background-color: transparent;
         border-color: hsla(0, 0%, 100%, .05);
         color: hsla(0, 0%, 100%, .05)
@@ -125,10 +125,10 @@
         margin-left: 1em;
         text-align: center
     }
-:where([data-weui-theme="dark"]) now-weapp-slider:has(input[type=range]:disabled) .weapp-slider-track {
+:where([data-weui-theme="dark"]) now-weapp-slider .weapp-slider-disabled .weapp-slider-track {
         background-color: #ccc
     }
-:where([data-weui-theme="dark"]) now-weapp-slider:has(input[type=range]:disabled) .weapp-slider-thumb {
+:where([data-weui-theme="dark"]) now-weapp-slider .weapp-slider-disabled .weapp-slider-thumb {
         background-color: #fff;
         border-color: #ccc
     }
@@ -159,7 +159,7 @@
 :where([data-weui-theme="dark"]) input.weapp-switch-input.weapp-checkbox-input[switch-type="checkbox"]:checked:disabled::after {
         color: #6b6b6b
     }
-:where([data-weui-theme="dark"]) now-weapp-navigator.navigator-hover {
+:where([data-weui-theme="dark"]) .navigator-hover {
         background-color: hsla(0, 0%, 100%, .1)
     }
 :where([data-weui-theme="dark"]) textarea.weapp-textarea {
