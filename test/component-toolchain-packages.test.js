@@ -75,11 +75,13 @@ test('template, core and DOM backend compose and update without receiving an SDK
  const errors=[],factory=vm.runInThisContext('('+template.compile('<view id="box"><icon id="status" type="{{type}}"/></view>','page.wxml',(...row)=>errors.push(row))+')');assert.deepEqual(errors,[]);
  const engine=core.createComponentEngine(),registry=core.createInstanceRegistry({engine,port:protocol,usingComponents:{page:{}},resolveComponent:()=>({})});
  const pageObject={data:{type:'success'},change(){}},page=registry.registerPage(pageObject,'page');
- const config={templates:{page:factory},usingComponents:{page:{}},assets:{},componentOptions:{},externalStyleRules:{},componentStyles:{},styleTokens:{page:'page'},
+ const config={templates:{page:factory},usingComponents:{page:{}},assets:{},componentOptions:{},externalStyleRules:{},componentStyles:{},styleTokens:{page:'p0123456789ab'},
   componentViews:dom.createComponentViews,logicalEvents:core.createLogicalEvents,projectionPlanner:core.createProjectionPlanner,childReconciler:core.createChildReconciler,templateEvaluator:core.createTemplateEvaluator,builtinComponents:ui.createBrowserComponents,
   interactions:ui.createWeappInteractions,textInput:ui.createTextInputRuntime,formRuntime:ui.createFormRuntime,selectorQuery:dom.createSelectorQueryTools,componentSelector:core.createComponentSelector};
  const backend=dom.createDomBackend({root,config,Error:core.ComponentError,viewProtocol:protocol,instances:registry.driver,visual:registry.visual,customEvents:new WeakMap()});
  const view=backend(page.id,'page');view.show();
+ assert.equal(document.getElementById('box').classList.contains('data-v-0123456789ab'),true);
+ assert.equal(document.getElementById('status').classList.contains('data-v-0123456789ab'),true);
  assert.equal(document.getElementById('status').getAttribute('aria-label'),'success');assert.ok(document.querySelector('#status svg'));
  pageObject.data.type='warn';view.markChanges({type:'warn'});const receipt=view.render();assert.equal(receipt.settled,true);assert.equal(document.getElementById('status').getAttribute('aria-label'),'warn');assert.ok(document.querySelector('#status svg'));
  registry.destroy(page.id);assert.equal(registry.inspect().instances,0);

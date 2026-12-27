@@ -1,4 +1,4 @@
-// Generated from component-engine/index.d.ts; SHA-256 9c2da9c0dfe1f3de429918aef5a6615a7cdbe67e3af80edee76d86f19a8326fe
+// Generated from component-engine/index.d.ts; SHA-256 1de5f426d28a22025bb979cdf1cfbbc9561360662ffebd8022d2d1ec072e4dc5
 // Regenerate with npm run types:component-ports
 export type JsonValue = null | boolean | number | string | JsonValue[] | {[key: string]: JsonValue};
 export type Data = Record<string, JsonValue>;
@@ -57,7 +57,10 @@ export interface ComponentController {
   /** Recovery data excluding unchanged parent bindings. */
   recoveryState(): Data;
   restore(data: Data): void;
-  attach(): RenderReceipt | void;
+  /** A deferred attachment queues its ready hook only after a successful first render. */
+  attach(deferReady?: boolean): RenderReceipt | void;
+  readonly pendingReady: boolean;
+  flushReady(): void;
   move(): void;
   pageLifetime(name: string, value: unknown): void;
   exported(): unknown;
@@ -106,7 +109,7 @@ export interface LogicalNode {
 export interface SelectorPart {tag?: string; id?: string; classes: string[]; relation: string}
 export interface ComponentSelector {
   parse(selector: string): SelectorPart[];
-  matchesNode(node: LogicalNode, parts: SelectorPart[], nodes: Map<string, LogicalNode>): boolean;
+  matchesNode(node: LogicalNode, parts: SelectorPart[], nodes: Pick<ReadonlyMap<string, LogicalNode>, 'get'>): boolean;
 }
 export function createComponentSelector(error?: (message: string) => Error): ComponentSelector;
 
@@ -152,6 +155,15 @@ export interface InstancePlatform {
   attachPage?(page: PageOwner, node: unknown): void;
   applyAnimation?(page: PageOwner, node: unknown, value: unknown): void;
   clearAnimation?(page: PageOwner, node: unknown): void;
+}
+/** The delta replaces only the listed child subtrees. New IDs may not reuse existing tree IDs. */
+export interface TreeSegment {
+  baseRevision: number;
+  revision: number;
+  parentNodeId: string | null;
+  before: string | null;
+  remove: string[];
+  nodes: LogicalNode[];
 }
 export interface InstanceCommand {version: 1; ownerId: string; method: string; value?: unknown}
 export interface InstanceDriver {
@@ -234,10 +246,21 @@ export function createProjectionPlanner(): ProjectionPlanner;
 export function createViewConnection<T extends RenderBackend>(backend: T): T;
 
 /** Pure sibling matching. Physical movement and lifecycle delivery belong to the backend. */
-export interface ChildIdentity {tag: string; key?: string; identity?: string}
+export interface ChildIdentity {
+  tag: string; key?: string; identity?: string;
+  /** Outermost explicit WXML loop and row contributing roots to this sibling list. */
+  keyedRow?: {readonly list: string; readonly row: string};
+}
+export interface ChildMatch<T> {node: T; previous: T | undefined}
+export interface ChildSegment<T> {old: T[]; next: T[]; before?: T; after?: T}
 export interface ChildPlan<T extends ChildIdentity> {
   removeFirst: T[];
-  entries: Array<{node: T; previous: T | undefined}>;
+  entries: Array<ChildMatch<T>>;
+  keyed: {
+    handoffs: Array<ChildSegment<T>>;
+    mixed: Array<Array<ChildSegment<T>>>;
+    moves: Array<{start: number; old: T[]; operations: Array<{roots: Array<ChildMatch<T>>; anchor: T | null}>}>;
+  };
   removeLast: T[];
 }
 export function createChildReconciler(): {plan<T extends ChildIdentity>(previous: readonly T[], next: readonly T[]): ChildPlan<T>};
@@ -259,6 +282,8 @@ export type TemplateNode = TemplateElement |
   {kind: 'template'; owner: string; name: TemplateExpression; data: TemplateExpression};
 export type TemplateProgram = TemplateNode[] & {templates?: Record<string, Record<string, TemplateNode[]>>; wxs?: {reset(): void}};
 export interface ExpandedNode extends ChildIdentity {
+  /** Outermost first; boundaries flattened into the node's sibling list. */
+  conditionGroups?: ReadonlyArray<{readonly path: string; readonly branch: number}>;
   text?: string;
   origin?: string;
   attrs?: Dictionary;

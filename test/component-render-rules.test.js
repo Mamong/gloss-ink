@@ -60,6 +60,17 @@ for (const [name, load] of [['CommonJS', () => core], ['embedded expression with
     assert.equal(second.nodes[0].children[0].text, 'Two/');
     assert.equal(second.nodes[1].children[0].text, 'hidden');
   });
+  test(name + ': flattened keyed if and else use distinct identities and one stable handoff boundary per row', () => {
+    const evaluator = load().createTemplateEvaluator(compile('<block wx:for="{{rows}}" wx:key="id"><block wx:if="{{item.open}}"><view/><view/></block><block wx:else><view/></block><view/></block>'));
+    const before = evaluator.evaluate({rows: [{id: 'a', open: true}, {id: 'b', open: false}]}).nodes;
+    const after = evaluator.evaluate({rows: [{id: 'b', open: false}, {id: 'a', open: false}]}).nodes;
+    const entries = load().createChildReconciler().plan(before, after).entries;
+    assert.deepEqual(Array.from(entries, item => before.indexOf(item.previous)), [3, 4, -1, 2]);
+    assert.equal(before[0].conditionGroups[0].path, before[1].conditionGroups[0].path);
+    assert.equal(before[0].conditionGroups[0].path, after[2].conditionGroups[0].path);
+    assert.notEqual(before[0].conditionGroups[0].branch, after[2].conditionGroups[0].branch);
+    assert.notEqual(after[0].conditionGroups[0].path, after[2].conditionGroups[0].path);
+  });
   test(name + ': loop identities distinguish value types and force only dependent attributes', () => {
     const template = compile('<view wx:for="{{rows}}" wx:key="id" id="{{item.label}}" data-fixed="constant">{{item.label}}</view>');
     const evaluator = load().createTemplateEvaluator(template);
@@ -74,6 +85,30 @@ for (const [name, load] of [['CommonJS', () => core], ['embedded expression with
     assert.equal(second.nodes[0].children[0].text, 'string');
     const objectLoop = load().createTemplateEvaluator(compile('<view wx:for="{{rows}}" wx:for-index="name" wx:key="__index__">{{name}}:{{item}}</view>'));
     assert.deepEqual(Array.from(objectLoop.evaluate({rows: {a: 4, b: 5}}).nodes, node => node.children[0].text), ['a:4', 'b:5']);
+  });
+  test(name + ': keyed reorder by WXML row leaves the longest retained run in place', () => {
+    const evaluator = load().createTemplateEvaluator(compile('<view/><block wx:for="{{rows}}" wx:key="*this"><view id="{{item}}"/><text/></block><text/><view wx:for="{{other}}" wx:key="*this" id="{{item}}"/>'));
+    const before = evaluator.evaluate({rows: ['b', 'c', 'd'], other: ['x','y']}).nodes;
+    const after = evaluator.evaluate({rows: ['c', 'd', 'b'], other: ['x','y']}).nodes;
+    const result = load().createChildReconciler().plan(before, after);
+    assert.equal(result.keyed.moves.length, 1);
+    const [move] = result.keyed.moves;
+    assert.equal(move.start, 1);
+    assert.deepEqual(Array.from(move.old), Array.from(before.slice(1, 7)));
+    assert.equal(move.operations.length, 1);
+    assert.deepEqual(Array.from(move.operations[0].roots, entry => entry.previous), Array.from(before.slice(1, 3)));
+    assert.equal(move.operations[0].anchor, null);
+    const replace = evaluator.evaluate({rows: ['b', 'z', 'd'], other: ['x','y']}).nodes;
+    const handoffs = load().createChildReconciler().plan(before, replace).keyed.handoffs;
+    assert.equal(handoffs.length, 1);
+    assert.deepEqual(Array.from(handoffs[0].old), Array.from(before.slice(3, 5)));
+    assert.deepEqual(Array.from(handoffs[0].next), Array.from(replace.slice(3, 5)));
+    const append = evaluator.evaluate({rows: ['c', 'd', 'z'], other: ['x','y']}).nodes;
+    const appendPlan = load().createChildReconciler().plan(before, append).keyed.handoffs;
+    assert.equal(appendPlan.length, 1);
+    assert.equal(appendPlan[0].after, before[6]);
+    const mixed = evaluator.evaluate({rows: ['z', 'd', 'b'], other: ['x','y']}).nodes;
+    assert.equal(load().createChildReconciler().plan(before, mixed).keyed.handoffs.length, 0);
   });
   test(name + ': platform policies choose windows while expansion still validates off-window keys', () => {
     const template = compile('<view><text wx:for="{{rows}}" wx:key="id">{{item.label}}</text></view>');

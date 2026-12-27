@@ -24,8 +24,12 @@ export interface DomBackendFactories {
   componentStyles: Readonly<Record<string, string>>;
   componentScopedStyles?: Readonly<Record<string, string>>;
   styleTokens: Readonly<Record<string, string>>;
-  externalStyleRules: Readonly<Record<string, Readonly<Record<string, string[]>>>>;
-  sharedStyleRules?: Readonly<Record<string, string[]>>;
+  appStyleOwners?: Readonly<Record<string, string>>;
+  appVirtualTypeStyles?: Readonly<Record<string, string>>;
+  appAncestorContexts?: Readonly<Record<string, {owner: string; classes: readonly string[]}>>;
+  externalStyleRules: Readonly<Record<string, readonly import('./view-types').ExternalStyleRule[]>>;
+  sharedStyleSources?: readonly string[];
+  styleDomains?: Readonly<Record<string, string>>;
   advancedComponents?: boolean;
   componentViews: typeof createComponentViews;
   logicalEvents: typeof Core.createLogicalEvents;
@@ -90,6 +94,8 @@ export interface DomView {
   hide(): void;
   destroy(): void | Promise<unknown>;
   isIdle(): boolean;
+  /** Whether the mounted view can keep its passive DOM during logical teardown. */
+  canRetainPresentation(): boolean;
   refreshControls(): void;
   refreshCamera(): void;
   moved(): unknown;

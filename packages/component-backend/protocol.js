@@ -123,6 +123,7 @@ function createViewProtocol() {
       const item = {receipt, lastProgress: started, deadline: started + limits.timeout * 4};
       item.expire = () => {
         if (!pending.delete(next)) return;
+        clear(item.timer);
         broken=true;nodes.clear();receipt.fail(error('VIEW_TIMEOUT','等待视图提交超时'));
       };
       item.timer = later(item.expire, limits.timeout);

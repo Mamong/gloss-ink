@@ -18,8 +18,15 @@ function createTemplateEvaluator(template, options = {}) {
           if (!values || typeof values !== 'object' || Array.isArray(values)) throw new Error('模板 data 必须为对象');
           result.push(...expand(definition, Object.assign(Object.create(null), values), path + '/template:' + name, force));
         } else if (node.kind === 'if') {
-          const branch = node.branches.find(branch => !branch.test || branch.test(scope));
-          if (branch) result.push(...expand(branch.nodes, scope, path, force));
+          const branch = node.branches.findIndex(branch => !branch.test || branch.test(scope));
+          if (branch !== -1) {
+            const group = {path, branch};
+            const children = expand(node.branches[branch].nodes, scope, path + '/branch:' + branch, force);
+            // A flattened branch can contribute multiple siblings. Share a
+            // group for the handoff, but never share their instance identities.
+            for (const child of children) child.conditionGroups = [group, ...(child.conditionGroups || [])];
+            result.push(...children);
+          }
         } else if (node.kind === 'for') {
           const list = node.value(scope);
           if (list === undefined || list === null) continue;
@@ -34,8 +41,15 @@ function createTemplateEvaluator(template, options = {}) {
             keys.add(identity);
             const position = ordinal++;
             if (range && (position < range.start || position >= range.end)) continue;
-            const children = expand(node.nodes, nested, path + '/' + identity, force || (node.value.dependencies || []).some(name => roots.has(name)));
-            children.forEach((child, childIndex) => { child.key = path + '/' + identity + '/' + (child.key ?? childIndex); });
+            const rowPath = path + '/' + identity;
+            const children = expand(node.nodes, nested, rowPath, force || (node.value.dependencies || []).some(name => roots.has(name)));
+            // Identity includes the loop key and template position, including
+            // the branch. Flattened siblings must not be keyed by output index.
+            const keyedRow = node.key ? {list: path, row: rowPath} : undefined;
+            children.forEach((child, childIndex) => {
+              if (keyedRow) child.keyedRow = keyedRow;
+              child.key = child.identity?.startsWith(rowPath + '/') ? child.identity : rowPath + '/' + (child.key ?? childIndex);
+            });
             result.push(...children);
           }
         } else if (node.kind === 'block') result.push(...expand(node.nodes, scope, path, force));

@@ -15,7 +15,7 @@ function createInstanceRegistry(options) {
   function instance(value){return value.kind==='page'?value.page:value.controller?.instance;}
   function notify(value){const page=records.get(value.pageId);if(page&&!page.closing)page.page.change();}
   function descriptor(value){return copy({id:value.id,kind:value.kind,source:value.source,...(value.parentId?{parentId:value.parentId,formField:!!value.controller.formField,externalClasses:value.controller.externalClasses,options:value.controller.options,generics:value.generics||{}}: {})});}
-  function registerPage(page,source){const id='i'+(++sequence);records.set(id,{id,kind:'page',source,pageId:id,page,children:new Set(),tree:new Map(),treeRevision:0,callbacks:new Map(),closing:false});platform.registerPage?.(page,id);return descriptor(record(id));}
+  function registerPage(page,source){const id='i'+(++sequence);records.set(id,{id,kind:'page',source,pageId:id,page,children:new Set(),tree:createTreeIndex(),treeRevision:0,callbacks:new Map(),closing:false});platform.registerPage?.(page,id);return descriptor(record(id));}
   function owned(parent,id){const child=record(id);if(child.parentId!==parent.id)fail('INSTANCE_SCOPE','组件不属于当前模板实例');return child;}
   function create(parent,value){
     if(!plain(value)||!token(value.nodeId)||typeof value.source!=='string'||!Object.values({...usingComponents[parent.source],...parent.generics}).includes(value.source)||typeof value.key!=='string'||value.key.length>16384||!plain(value.attrs)||!plain(value.dataset))fail('INVALID_ARGUMENT','组件创建参数无效');
@@ -32,7 +32,7 @@ function createInstanceRegistry(options) {
       }
     }
     const generics={},available={...usingComponents[parent.source],...parent.generics};for(const[name,spec]of Object.entries(options.componentGenerics?.[value.source]||{})){const alias=value.attrs['generic:'+name],source=alias===undefined?spec.default:available[alias];if(!source)fail('INVALID_ARGUMENT','缺少有效的组件泛型 '+name);generics[name]=source;}
-    const id='i'+(++sequence),item={id,kind:'component',depth,generics,source:value.source,parentId:parent.id,pageId:parent.pageId,nodeId:value.nodeId,key:value.key,children:new Set(),tree:new Map(),treeRevision:0,connected:false,attached:false,links:new Map(),callbacks:new Map(),closing:false};
+    const id='i'+(++sequence),item={id,kind:'component',depth,generics,source:value.source,parentId:parent.id,pageId:parent.pageId,nodeId:value.nodeId,key:value.key,children:new Set(),tree:createTreeIndex(),treeRevision:0,connected:false,attached:false,links:new Map(),callbacks:new Map(),closing:false};
     records.set(id,item);parent.children.add(id);placements.set(placement,id);attachment?.claimed.add(id);
     try{
       item.controller=engine.create(resolveComponent(item.source),item.source,{query:()=>queryId(id),attached:()=>item.connected,linked(){item.attached=true;syncRelations();},relations:key=>(item.links.get(key)||[]).filter(id=>records.has(id)).map(id=>instance(records.get(id)))},value.attrs,value.dataset,
@@ -41,13 +41,86 @@ function createInstanceRegistry(options) {
       return descriptor(item);
     }catch(error){for(const child of [...item.children])destroy(child);records.delete(id);parent.children.delete(id);placements.delete(placement);throw error;}
   }
+  // Key lookup and ordered sibling links share one index. A segment does not
+  // rebuild or resend unrelated rows. Consumers still iterate in DOM preorder.
+  function createTreeIndex() {
+    const entries = new Map(), root = {first: null, last: null};
+    const entry = id => id === null ? root : entries.get(id);
+    function add(node, before = null) {
+      const parent = entry(node.parentNodeId), previous = before ? before.previous : parent.last;
+      const current = {node, parent, previous, next: before, first: null, last: null};
+      if (previous) previous.next = current; else parent.first = current;
+      if (before) before.previous = current; else parent.last = current;
+      entries.set(node.nodeId, current);
+    }
+    function* walk(first, boundary) {
+      for (let node = first; node;) {
+        yield node;
+        if (node.first) {node = node.first; continue;}
+        while (node !== boundary && !node.next) node = node.parent;
+        node = node === boundary ? null : node.next;
+      }
+    }
+    function* subtree(node) {yield node; yield* walk(node.first, node);}
+    function remove(node) {
+      const {parent, previous, next} = node;
+      if (previous) previous.next = next; else parent.first = next;
+      if (next) next.previous = previous; else parent.last = previous;
+      for (const item of subtree(node)) entries.delete(item.node.nodeId);
+    }
+    return {
+      entry, add, remove, subtree,
+      get size() {return entries.size;},
+      has: id => entries.has(id), get: id => entries.get(id)?.node,
+      *values() {for (const item of walk(root.first, root)) yield item.node;},
+      *children(id) {for (let item = entry(id)?.first; item; item = item.next) yield item.node.nodeId;},
+      clear() {entries.clear(); root.first = root.last = null;}
+    };
+  }
+  function validateTreeNode(owner, node, has, parentExists) {
+    if (!plain(node) || !token(node.nodeId) || has(node.nodeId) || !parentExists(node.parentNodeId) ||
+        typeof node.tag !== 'string' || typeof node.elementId !== 'string' || !Array.isArray(node.classes) || node.classes.some(name => typeof name !== 'string'))
+      fail('INSTANCE_TREE', '组件节点索引无效');
+    if (node.componentId !== undefined) {
+      const item = owned(owner, node.componentId);
+      if (item.nodeId !== node.nodeId) fail('INSTANCE_SCOPE', '组件与模板节点不匹配');
+    }
+  }
+  function spliceTopology(owner, value) {
+    const {revision, baseRevision, parentNodeId, before, remove, nodes} = value, tree = owner.tree;
+    if (baseRevision !== owner.treeRevision || revision !== baseRevision + 1 || value.moved !== undefined ||
+        !Array.isArray(remove) || remove.length > protocol.limits.nodes || new Set(remove).size !== remove.length)
+      fail('INSTANCE_TREE', '组件节点增量版本或移除范围无效');
+    const parent = tree.entry(parentNodeId), anchor = before === null ? null : tree.entry(before);
+    if (!parent || before !== null && (!anchor || anchor.parent !== parent || remove.includes(before)))
+      fail('INSTANCE_TREE', '组件节点增量锚点无效');
+    let removedSize = 0;
+    const outgoing = remove.map(id => {
+      const item = tree.entry(id);
+      if (!item || item.parent !== parent) fail('INSTANCE_TREE', '只能移除指定父节点下的节点范围');
+      for (const _entry of tree.subtree(item)) removedSize++;
+      return item;
+    });
+    if (tree.size - removedSize + nodes.length > protocol.limits.nodes) fail('INSTANCE_TREE', '组件节点索引超过大小限制');
+    const seen = new Set();
+    for (const node of nodes) {
+      validateTreeNode(owner, node, id => tree.has(id) || seen.has(id), id => id === parentNodeId || seen.has(id));
+      seen.add(node.nodeId);
+    }
+    // Validate every member before changing the live tree or firing hooks.
+    for (const item of outgoing) tree.remove(item);
+    for (const node of nodes) tree.add(node, node.parentNodeId === parentNodeId ? anchor : null);
+    owner.treeRevision = revision;
+    syncRelations();
+    return {revision};
+  }
   function topology(owner,value){
     if(!plain(value)||!Number.isSafeInteger(value.revision)||value.revision<=owner.treeRevision||!Array.isArray(value.nodes)||value.nodes.length>protocol.limits.nodes)fail('INSTANCE_TREE','组件节点索引版本或大小无效');
-    const next=new Map();
+    if (value.baseRevision !== undefined) return spliceTopology(owner, value);
+    const next=createTreeIndex();
     for(const node of value.nodes){
-      if(!plain(node)||!token(node.nodeId)||next.has(node.nodeId)||node.parentNodeId!==null&&!next.has(node.parentNodeId)||typeof node.tag!=='string'||typeof node.elementId!=='string'||!Array.isArray(node.classes)||node.classes.some(name=>typeof name!=='string'))fail('INSTANCE_TREE','组件节点索引无效');
-      if(node.componentId!==undefined){const child=owned(owner,node.componentId);if(child.nodeId!==node.nodeId)fail('INSTANCE_SCOPE','组件与模板节点不匹配');}
-      next.set(node.nodeId,node);
+      validateTreeNode(owner, node, id => next.has(id), id => id === null || next.has(id));
+      next.add(node);
     }
     const moved=value.moved||[];
     if(!Array.isArray(moved)||moved.length>next.size||new Set(moved).size!==moved.length||moved.some(id=>!next.has(id)))fail('INSTANCE_TREE','移动节点索引无效');
@@ -60,9 +133,8 @@ function createInstanceRegistry(options) {
   function ancestors(item){const result=[],seen=new Set();for(let current=structuralParent(item);current&&!seen.has(current.id);current=structuralParent(current)){seen.add(current.id);result.push(current.id);}return result;}
   function componentOrder(){const values=[],seen=new Set();function walk(owner){for(const node of owner.tree.values())if(node.componentId&&!seen.has(node.componentId)){const item=records.get(node.componentId);if(item){seen.add(item.id);values.push(item);walk(item);}}}for(const item of records.values())if(item.kind==='page')walk(item);for(const item of records.values())if(item.kind==='component'&&!seen.has(item.id))values.push(item);return values;}
   function movedComponents(owner,roots){
-    const result=[],indexes=new Map();
-    function children(scope,parent){let index=indexes.get(scope.id);if(!index){index=new Map();for(const node of scope.tree.values()){if(!index.has(node.parentNodeId))index.set(node.parentNodeId,[]);index.get(node.parentNodeId).push(node.nodeId);}indexes.set(scope.id,index);}return index.get(parent)||[];}
-    function walk(scope,id){const node=scope.tree.get(id);if(!node)return;for(const child of children(scope,id))walk(scope,child);const component=records.get(node.componentId);if(component){for(const child of children(component,null))walk(component,child);result.push(component.id);}}
+    const result=[];
+    function walk(scope,id){const node=scope.tree.get(id);if(!node)return;for(const child of scope.tree.children(id))walk(scope,child);const component=records.get(node.componentId);if(component){for(const child of component.tree.children(null))walk(component,child);result.push(component.id);}}
     for(const id of roots)walk(owner,id);return result;
   }
   function syncRelations(moved=[]){
@@ -143,6 +215,29 @@ function createInstanceRegistry(options) {
     }
     if(failure)throw failure;
   }
+  function attach(owner, value) {
+    const item = owned(owner, value.id);
+    if (typeof value.connected !== 'boolean' || value.deferReady !== undefined && typeof value.deferReady !== 'boolean')
+      fail('INVALID_ARGUMENT', '组件连接状态无效');
+    item.connected = value.connected;
+    const receipt = ancestors(item).some(id => !records.get(id)?.attached) ? null : item.controller.attach(value.deferReady);
+    if (receipt?.error) throw receipt.error;
+    const result = () => {
+      if (item.closing || !item.connected || !item.attached) return {attached: false};
+      if (!value.deferReady) item.controller.flushReady();
+      return {attached: true, ...(item.controller.pendingReady ? {pendingReady: true} : {})};
+    };
+    return receipt && !receipt.settled ? receipt.done.then(result) : result();
+  }
+  function ready(owner, value) {
+    const ids = value.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > protocol.limits.nodes || new Set(ids).size !== ids.length)
+      fail('INVALID_ARGUMENT', '组件 ready 批次无效');
+    // Check ownership for the entire batch before any user callbacks run.
+    const items = ids.map(id => owned(owner, id));
+    for (const item of items) if (item.connected && item.attached && !item.closing) item.controller.flushReady();
+    return {};
+  }
   function request(input){
     const message=copy(input);if(metrics){metrics.instanceRequests=(metrics.instanceRequests||0)+1;metrics.instanceBytes=(metrics.instanceBytes||0)+JSON.stringify(message).length;metrics.instanceMethods??={};metrics.instanceMethods[message.method]=(metrics.instanceMethods[message.method]||0)+1;}
 if(!plain(message)||message.version!==1||!token(message.ownerId)||typeof message.method!=='string')fail('INVALID_ARGUMENT','实例端口消息无效');
@@ -156,7 +251,8 @@ if(!plain(message)||message.version!==1||!token(message.ownerId)||typeof message
       case 'callback':{const fn=owner.callbacks.get(value.id);if(!fn)fail('INSTANCE_CALLBACK','视图提交回调已失效');owner.callbacks.delete(value.id);timers.run(instance(owner),()=>fn.call(instance(owner)));return {};}
       case 'component.create':return create(owner,value);
       case 'component.properties':{const item=owned(owner,value.id);if(!plain(value.attrs)||!plain(value.dataset)||!Array.isArray(value.forced)||value.forced.some(name=>typeof name!=='string')||typeof value.key!=='string')fail('INVALID_ARGUMENT','组件属性参数无效');for(const[name,spec]of Object.entries(options.componentGenerics?.[item.source]||{})){const alias=value.attrs['generic:'+name],target=alias===undefined?spec.default:({...usingComponents[owner.source],...owner.generics})[alias];if(target!==item.generics[name])fail('INVALID_ARGUMENT','组件泛型不能动态重绑定');}item.controller.properties(value.attrs,value.dataset,value.forced);item.key=value.key;return descriptor(item);}
-      case 'component.attach':{const item=owned(owner,value.id);if(typeof value.connected!=='boolean')fail('INVALID_ARGUMENT','组件连接状态无效');item.connected=value.connected;const receipt=ancestors(item).some(id=>!records.get(id)?.attached)?null:item.controller.attach();if(receipt&&!receipt.settled)return receipt.done.then(()=>({attached:item.connected&&item.attached}));return {attached:item.connected&&item.attached};}
+      case 'component.attach':return attach(owner,value);
+      case 'component.ready':return ready(owner,value);
       case 'component.move':{const item=owned(owner,value.id);item.controller.move();return {};}
       case 'component.destroy':{const item=owned(owner,value.id);destroy(item.id);return {};}
       case 'field.read':{const item=owned(owner,value.id);if(!item.controller.formField)return {formField:false};return copy({formField:true,id:item.id,name:item.controller.instance.properties.name,value:item.controller.instance.data.value});}
@@ -172,7 +268,7 @@ if(!plain(message)||message.version!==1||!token(message.ownerId)||typeof message
   function reconnect(id){
     const items=pageRecords(id);if(!record(id).viewDetached||reconnecting.has(id))fail('INSTANCE_CONFLICT','页面没有待重连视图');
     reconnecting.set(id,{claimed:new Set([id])});
-    for(const item of items){item.treeRevision=0;item.tree=new Map();if(item.parentId)placements.delete(item.parentId+':'+item.nodeId);}
+    for(const item of items){item.treeRevision=0;item.tree=createTreeIndex();if(item.parentId)placements.delete(item.parentId+':'+item.nodeId);}
   }
   function connected(id){
     const attachment=reconnecting.get(id);if(!attachment)fail('INSTANCE_CONFLICT','页面重连尚未开始');

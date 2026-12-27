@@ -1,6 +1,7 @@
 const createRpxUnits = require('./rpx');
 function createInteractiveComponents(root, options) {
   'use strict';
+  const ownerClassesFromClassName=value=>String(value??'').split(/\s+/).filter(token=>/^data-v-[a-f0-9]{8,12}$/.test(token));
   const rpxUnits = createRpxUnits();
   const document = root.document, records = new Map();
   let visible = true, disposed = false;
@@ -55,9 +56,10 @@ function createInteractiveComponents(root, options) {
     return options.style?options.style(value):value.replace(/(\d+(?:\.\d+)?)rpx\b/g,(_,n)=>rpxUnits.css(Number(n)));
   }
   function wheelClass(value){if(value===undefined)return '';if(typeof value!=='string'||value.length>512||/[\x00-\x1f\x7f]/.test(value))fail('picker-view类名需要有效字符串');return options.classes?options.classes(value):value;}
-  function wheelCommit(record){
-    const next=record.columns.map(column=>Math.max(0,Math.min(Math.max(0,column.items.length-1),Math.round((column.element.scrollTop||0)/record.size))));
+  function wheelCommit(record, preservePending = false){
+    const next=record.pendingValue?.slice() || record.columns.map(column=>Math.max(0,Math.min(Math.max(0,column.items.length-1),Math.round((column.element.scrollTop||0)/record.size))));
     if(next.some((value,index)=>value!==record.value[index])){record.value=next;paintColumns(record);emit(record,'change',{value:next.slice(),source:'scroll'});}
+    if(!preservePending)record.pendingValue=undefined;
   }
   function wheelStart(record){if(!record.picking){record.picking=true;emit(record,'pickstart',{});}}
   function wheelSettle(record){
@@ -118,36 +120,40 @@ function createInteractiveComponents(root, options) {
           selected(record, currentIndex, position, 'tap'); record.columns[currentIndex].expected=record.value[currentIndex]*record.size;element.scrollTop=record.columns[currentIndex].expected;
         });
         for(const type of ['pointerdown','touchstart'])listen(record,element,type,()=>{if(!live(record))return;record.held.add(element);});
-        const release=()=>{if(!record.held.delete(element)||!live(record))return;if(record.props['immediate-change'])wheelCommit(record);wheelSettle(record);};
+        const release=()=>{if(!live(record))return;const active=record.held.delete(element)||record.picking||record.pendingValue!==undefined;if(!active)return;if(record.props['immediate-change'])wheelCommit(record,true);wheelSettle(record);};
         for(const type of ['pointerup','pointercancel','touchend','touchcancel']){listen(record,root,type,release,undefined,element);listen(record,element,type,release);}
         listen(record, element, 'scroll', () => {
           if(!live(record))return;
           const column=record.columns.find(column=>column.element===element);
           if(column&&column.expected!==undefined&&Math.abs(element.scrollTop-column.expected)<1){column.expected=undefined;return;}
           if(column)column.expected=undefined;
+          record.pendingValue=record.columns.map(item=>Math.max(0,Math.min(Math.max(0,item.items.length-1),Math.round((item.element.scrollTop||0)/record.size))));
           wheelStart(record);wheelSettle(record);
         });
       }
       const column={element,items,expected:before?.expected};
-      if(changed||controlled||record.height!==height||record.oldSize!==size){column.expected=record.value[index]*size;element.scrollTop=column.expected;}
+      // A Worker render can arrive while the user is holding a picker column.
+      // Do not overwrite the live scroll position with the last committed value;
+      // that would lose the gesture before pointerup/touchend can commit it.
+      if((changed||controlled||record.height!==height||record.oldSize!==size)&&!record.picking&&!record.held.size){column.expected=record.value[index]*size;element.scrollTop=column.expected;}
       return column;
     });
     record.value.length = record.columns.length; record.height = height; record.oldSize = size;
     paintColumns(record);
     const layers=record.layers||[];record.layers=[];
-    const owner=record.element.getAttribute('data-weapp-owner');
+    const owner=ownerClassesFromClassName(record.element.className).join(' ');
     for(let index=0;index<record.columns.length;index++){
       const column=record.columns[index].element;
       column.style.paddingTop=column.style.paddingBottom=Math.max(0,(height-size)/2)+'px';
       for(const [offset,type,source,classes]of [[0,'mask',mask,maskClass],[1,'indicator',indicator,indicatorClass]]){
         const layer=layers[index*2+offset]||document.createElement('div');
-        layer.className='weapp-picker-view-'+type+(classes?' '+classes:'');layer.setAttribute('aria-hidden','true');layer.style.cssText=source;
+        layer.className='weapp-picker__'+type+(classes?' '+classes:'');layer.setAttribute('aria-hidden','true');layer.style.cssText=source;
         Object.assign(layer.style,{display:'block',position:'absolute',pointerEvents:'none',left:(index*100/record.columns.length)+'%',right:'auto',width:(100/record.columns.length)+'%',top:type==='mask'?'0px':(height-size)/2+'px',bottom:'auto',height:(type==='mask'?height:size)+'px',transform:'none'});
         if(type==='mask'){
           layer.style.backgroundSize='100% '+Math.max(0,(height-size)/2)+'px';
           if(!attrs['mask-style']){layer.style.backgroundRepeat='no-repeat';layer.style.backgroundPosition='top, bottom';}
         }else layer.style.boxSizing='content-box';
-        if(owner!==null)layer.setAttribute('data-weapp-owner',owner);
+        if(owner)layer.className+=' '+owner;
         record.element.append(layer);record.layers.push(layer);
       }
     }
@@ -157,7 +163,7 @@ function createInteractiveComponents(root, options) {
 
   function bounds(record, x, y, loose = false) {
     const element = record.element, area = element.parentElement;
-    if (!area || !area.className?.split(/\s+/).includes('weapp-movable-area')) fail('movable-view必须是movable-area直接子项');
+    if (!area || !(area.tagName==='NOW-WEAPP-MOVABLE-AREA'||area.matches?.('now-weapp-movable-area'))) fail('movable-view必须是movable-area直接子项');
     const css=root.getComputedStyle?.(area)||{},padding=key=>parseFloat(css[key])||0;
     const width = dimension(area, 'width', 10)-padding('paddingLeft')-padding('paddingRight'), height = dimension(area, 'height', 10)-padding('paddingTop')-padding('paddingBottom');
     const ew = (element.offsetWidth||dimension(element,'width',10)) * record.scale, eh = (element.offsetHeight||dimension(element,'height',10)) * record.scale;
@@ -294,7 +300,7 @@ function createInteractiveComponents(root, options) {
   function patch(element, node, old) {
     const record = records.get(element); if (!record) return;
     record.props = node.attrs; record.node = node; record.old = old;
-    if (record.tag === 'picker-view') {picker(record, node, old);if(!live(record)||element.getClientRects?.().length===0)record.needsInitial=true;}
+    if (record.tag === 'picker-view') {picker(record, node, old);if((!live(record)||element.getClientRects?.().length===0)&&!record.picking&&!record.held.size)record.needsInitial=true;}
     if (record.tag === 'movable-area') { bool(node.attrs['scale-area']); element.style.position = 'relative'; }
     if (record.tag === 'movable-view') movable(record, node, old);
     if (record.tag === 'selection') { bool(node.attrs['disable-context-menu']); }
@@ -313,7 +319,7 @@ function createInteractiveComponents(root, options) {
   };
   const observer=typeof root.ResizeObserver==='function'?new root.ResizeObserver(resize):null;
   root.addEventListener?.('resize', resize);
-  return {create, patch, remove, ownsEvent: (tag, name) => ['picker-view', 'movable-view'].includes(tag) && ['change', 'scale','pickstart','pickend'].includes(name) || tag === 'selection' && name === 'selectionchange', flush() {for(const record of records.values()){if(record.tag==='movable-view'&&record.pendingPosition&&live(record)&&record.element.parentElement?.getClientRects?.().length!==0){const {x,y}=record.pendingPosition;record.pendingPosition=null;position(record,x,y,'');}if(record.tag==='picker-view'&&record.needsInitial&&live(record)&&record.element.getClientRects?.().length!==0){picker(record,record.node,record.node);record.columns.forEach((column,index)=>{column.element.scrollTop=record.value[index]*record.size;});record.needsInitial=false;}}for(const record of records.values()){if(record.clampPending){record.clampPending=false;emit(record,'change',{value:record.value.slice()});}}}, visibility(value) { visible = value; if (!value) for (const record of records.values()) clear(record); }, dispose() { disposed = true;observer?.disconnect(); root.removeEventListener?.('resize', resize); for (const element of [...records.keys()]) remove(element); }};
+  return {create, patch, remove, ownsEvent: (tag, name) => ['picker-view', 'movable-view'].includes(tag) && ['change', 'scale','pickstart','pickend'].includes(name) || tag === 'selection' && name === 'selectionchange', flush() {for(const record of records.values()){if(record.tag==='movable-view'&&record.pendingPosition&&live(record)&&record.element.parentElement?.getClientRects?.().length!==0){const {x,y}=record.pendingPosition;record.pendingPosition=null;position(record,x,y,'');}if(record.tag==='picker-view'&&record.needsInitial&&!record.picking&&!record.held.size&&live(record)&&record.element.getClientRects?.().length!==0){picker(record,record.node,record.node);record.columns.forEach((column,index)=>{column.element.scrollTop=record.value[index]*record.size;});record.needsInitial=false;}}for(const record of records.values()){if(record.clampPending){record.clampPending=false;emit(record,'change',{value:record.value.slice()});}}}, visibility(value) { visible = value; if (!value) for (const record of records.values()) clear(record); }, dispose() { disposed = true;observer?.disconnect(); root.removeEventListener?.('resize', resize); for (const element of [...records.keys()]) remove(element); }};
 }
 
 module.exports = createInteractiveComponents;
