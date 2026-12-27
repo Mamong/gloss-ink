@@ -62,11 +62,12 @@ function compileParts(entries, read, asset, diagnostic, scope, customTags = [], 
     }
     return true;
   }
-  function load(file, ancestors = [], cache = false) {
+  function load(file, ancestors = [], cache = false, origin) {
     if (ancestors.includes(file)) { diagnostic('error', 'WXSS_IMPORT_CYCLE', file, 0, '样式循环引用：' + [...ancestors, file].join(' → ')); return postcss.root(); }
     // Keep reads and import callbacks per compilation (e.g. for source audit
     // and package boundaries). Only parsing is shared; transforms mutate ASTs.
-    const source = read(file, true);
+    // A missing stylesheet entry is allowed, but an explicit import must resolve.
+    const source = origin ? read(file, false, false, origin) : read(file, true);
     if (source === null) { parsedSources.delete(file); return postcss.root(); }
     const cached = parsedSources.get(file);
     let parsed = cached;
@@ -84,8 +85,9 @@ function compileParts(entries, read, asset, diagnostic, scope, customTags = [], 
       const request = first?.type === 'string' ? first.value : first?.type === 'function' && first.value === 'url' ? values.stringify(first.nodes).replace(/^['"]|['"]$/g, '') : null;
       if (!request || nodes.length !== 1 || /^(?:[a-z]+:|\/\/)/i.test(request)) { diagnostic('error', 'WXSS_IMPORT', file, rule.source.start.offset, '仅支持静态本地 @import，不支持媒体后缀或远程样式'); rule.remove(); return; }
       const target = request.startsWith('/') ? request.slice(1) : path.join(path.dirname(file), request);
-      settings.onImport?.(file,target,rule.source.start.offset);
-      rule.replaceWith(load(target, [...ancestors, file], cache).nodes);
+      const offset = rule.source.start.offset;
+      settings.onImport?.(file,target,offset);
+      rule.replaceWith(load(target, [...ancestors, file], cache, {file,offset,request}).nodes);
     });
     return root;
   }
@@ -141,10 +143,12 @@ function compileParts(entries, read, asset, diagnostic, scope, customTags = [], 
         const child = selector.clone(), nodes = child.nodes;
         let last = -1; nodes.forEach((node,index) => { if (node.type === 'combinator') last = index; });
         const leaf = nodes.slice(last + 1), target = leaf[0];
-        const name = target?.type === 'tag' && tags.has(target.value) ? target.value : '';
-        const projectedClass = name ? (hostTags[name] || '.weapp-' + name) : target?.type === 'class' ? target.value : '';
-        if (last < 0 || !projectedClass || leaf.slice(1).some(node => node.type !== 'pseudo' || node.nodes?.length)) return;
-        target.replaceWith(selectors().astSync('::slotted(' + (projectedClass.startsWith('.') || /^[a-z]/i.test(projectedClass) ? projectedClass : '.' + projectedClass) + ')').nodes[0].nodes[0]); projected.push(child.toString());
+        const supported = target?.type === 'class' || target?.type === 'tag' && tags.has(target.value);
+        if (last < 0 || !supported || leaf.slice(1).some(node => node.type !== 'pseudo' || node.nodes?.length)) return;
+        // Leave the authored type in the slot argument. The common type pass
+        // below maps it once, just like the corresponding non-slot rule.
+        target.replaceWith(selectors.pseudo({value:'::slotted',nodes:[selectors.selector({nodes:[target.clone()]})]}));
+        projected.push(child.toString());
       })).processSync(rule.selector);
       if (projected.length) rule.after(rule.clone({selector: projected.join(',')}));
     });
@@ -165,12 +169,7 @@ function compileParts(entries, read, asset, diagnostic, scope, customTags = [], 
         rule.selector = selectors(tree => tree.walkTags(node => {
           const name = node.value;
           if (name !== 'page' && !tags.has(name) && !customTags.includes(name)) return;
-          if (node.parent.parent?.value === '::slotted') {
-            // The virtual host projection adapter consumes a single class selector here.
-            const projected = hostTags[name] || '.weapp-' + name; node.replaceWith(...selectors().astSync(projected).first.nodes.map(item => item.clone()));
-            return;
-          }
-          // The class tests membership. The always-matching :is() adds only the original type weight.
+          // The configured host selectors carry the built-in type's CSS weight.
           if (!tagSelectors.has(name)) tagSelectors.set(name, selectors().astSync(hostTags[name] || '.weapp-' + name).first.nodes);
           const mapped = tagSelectors.get(name).map(node => node.clone());
           mapped[0].spaces.before = node.spaces.before;

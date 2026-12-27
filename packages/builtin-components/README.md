@@ -7,6 +7,12 @@
 - `createBrowserComponents(root, services)` 提供默认 DOM 映射、icon、slider、progress 及通用属性同步。资源、输入和 Canvas 由显式服务接口提供。
 - 现有 input/editor/picker/媒体等较复杂控制器仍通过 backend 的 capability factories 装配。
 
+### image 远程图片
+
+`image` 默认以背景图展示。HTTPS 图片直载失败时，用同一地址匿名 CORS 重试一次，成功后直接展示已加载的图片节点。隔离宿主下，图片源需允许跨源嵌入（CORP）或允许沙箱来源匿名读取（例如 `Access-Control-Allow-Origin: *`）。组件不通过宿主代理图片，也不改变页面的隔离策略。
+
+`fade-in` 只控制淡入，不影响 `load`、`error`。两次加载均失败才报告远程图片错误。切换到新的懒加载地址时立即丢弃旧请求结果。
+
 注册替换只影响之后创建的元素。已创建元素固定使用原定义，属性更新和清理保持同一归属。重复注册默认失败，可用 `{replace:true}` 显式替换。
 
 ```js
@@ -44,6 +50,8 @@ components.attributes(element,undefined,node);
 video 控制器在隐藏、移除和销毁时清理自己创建的弹幕节点与计时器，并拒绝隐藏/销毁后的操作。map 控制器清理其持有的呈现层和状态。视频原生解码/播放能力和第三方地图瓦片不由本包提供。
 
 `styles.css` 是 SDK 与独立应用共用的默认基础样式源。应用可在页面加载，也可与组件自有样式一起放入 Shadow DOM；宿主/应用仍决定是否采用这些默认外观。旧 runtime/base.css 只保留兼容导入。
+
+`platform-v2.css` 由 `scripts/extract-tem-v2-css.cjs` 从 `tem3.css` 生成，独立于 `styles.css`。只有启用 `app.json` 顶层 `"style": "v2"` 的项目才叠加；深色规则跟随 Now 的应用主题标记。图标和选择控件仍使用现有 SVG / CSS 绘制，`tem3.css` 中仅用于替换微信私有字形的字体规则不进入运行时。
 
 主 browser 工厂的源码序列化只包含注册/属性所需实现；复杂控制器由各自逻辑源名单独注入，避免重复嵌入。地区参考数据仍由应用显式提供。独立验收中的真实 picker/editor/虚拟滚动/map/video/WXS 与销毁场景不代表全部40标签或原生设备已验收。
 

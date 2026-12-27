@@ -1,5 +1,8 @@
 export type Diagnostic = (level: 'error' | 'warning', code: string, file: string, offset: number, message: string) => void;
 export type ReadSource = (file: string, optional?: boolean) => string | null;
+/** A required import passes optional=false and the location to report any read failure. */
+export type ReadStylesheet = (file: string, optional?: boolean, binary?: false,
+  origin?: {file: string; offset: number; request: string}) => string | null;
 export interface StylesheetSettings {
   keyframeScope?: string;
   keyframePrefix?: string;
@@ -16,9 +19,9 @@ export interface StylesheetSettings {
   [name: string]: unknown;
 }
 export interface StylesheetCompiler {
-  compile(entries: string[], read: ReadSource, asset: (url: string, from: string, offset: number) => string,
+  compile(entries: string[], read: ReadStylesheet, asset: (url: string, from: string, offset: number) => string,
     diagnostic: Diagnostic, scope?: string, customTags?: string[], settings?: StylesheetSettings): string;
-  compileParts(entries: string[], read: ReadSource, asset: (url: string, from: string, offset: number) => string,
+  compileParts(entries: string[], read: ReadStylesheet, asset: (url: string, from: string, offset: number) => string,
     diagnostic: Diagnostic, scope?: string, customTags?: string[], settings?: StylesheetSettings): string[];
   externalRuleParts(parts: string[], owner?: string, settings?: {sharePageSelectors?: boolean; zeroSpecificityParts?: readonly number[]}): Array<Array<[className: string | null, css: string]>>;
   externalRules(css: string, owner?: string, settings?: {sharePageSelectors?: boolean; zeroSpecificityParts?: readonly number[]}): Array<[className: string | null, css: string]>;

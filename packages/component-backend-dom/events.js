@@ -18,7 +18,8 @@ function createComponentViews(root, logicalEvents) {
  function move(element,target,reference){const nodes=physical(element);if(nodes.includes(reference))return;for(const node of nodes)target.insertBefore(node,reference);}
  function after(target,element){const nodes=physical(element),list=children(target);return list[list.indexOf(nodes.at(-1))+1]||null;}
  function markProjection(node,token,enabled){for(const element of physical(node.element)){if(!element?.setAttribute)continue;const tokens=new Set((element.getAttribute('data-weapp-projection')||'').split(/\s+/).filter(Boolean));if(enabled)tokens.add(token);else tokens.delete(token);if(tokens.size)element.setAttribute('data-weapp-projection',[...tokens].join(' '));else element.removeAttribute('data-weapp-projection');}}
- function css(value,id,virtual=false,scope=id){value=replaceOwner(value,scope);if(virtual)value=value.replace(/::slotted\(([^()]+)\)/g,(_whole,selector)=>selector+'[data-weapp-projection~="'+id+'"]');return value;}
+ // A native-host projection can include the compiler's :where(.weapp-…) filter.
+ function css(value,id,virtual=false,scope=id){value=replaceOwner(value,scope);if(virtual)value=value.replace(/::slotted\(((?:[^()]|:where\(\.weapp-[\w-]+\))+)\)/g,(_whole,selector)=>selector+'[data-weapp-projection~="'+id+'"]');return value;}
  const sheets=new Map(),targets=new WeakMap();
  function adoptedStyle(target,text){
   if(!text||typeof root.CSSStyleSheet!=='function'||!Array.isArray(target.adoptedStyleSheets))return null;

@@ -41,7 +41,9 @@
     "tem.css",
     "platform-defaults.css",
     "dark-theme.css",
-    "tem2.css"
+    "tem2.css",
+    "platform-v2.css",
+    "tem3.css"
   ],
   "repository": {
     "type": "git",
